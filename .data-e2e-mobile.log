@@ -1,0 +1,15 @@
+[warmup] /app/portfolio 10101ms
+[warmup] /app/invitations 6521ms
+[warmup] /app/search?q=warmup 8538ms
+[warmup] /app/admin/users 5816ms
+[warmup] /app/admin/pricing 5479ms
+[warmup] /app/admin/settings 6072ms
+[warmup] /app/admin/audit 5215ms
+[warmup] login action warm
+
+Running 2 tests using 1 worker
+
+  ok 1 [mobile] › tests\e2e\mobile.spec.ts:4:3 › mobile layout smoke › landing page and auth entry render on a phone viewport (6.0s)
+  ok 2 [mobile] › tests\e2e\mobile.spec.ts:13:3 › mobile layout smoke › registration form is usable on a phone viewport (3.5s)
+
+  2 passed (2.5m)

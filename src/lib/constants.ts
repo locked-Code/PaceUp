@@ -1,0 +1,123 @@
+import type {
+  ProjectPriority,
+  ProjectRole,
+  ProjectStatus,
+  TaskStatus,
+  ProjectVisibility,
+  UserRole,
+} from "@/lib/types";
+
+export const APP_NAME = "PaceUp";
+export const APP_TAGLINE = "Plan Smart. Move Forward.";
+export const BRAND_BLUE = "#0033FF";
+export const BRAND_BLUE_HSL = "228 100% 50%";
+export const SUPPORT_EMAIL = "support@paceup.app";
+export const SESSION_COOKIE = "paceup_session";
+export const SESSION_DAYS = 7;
+
+export const PROJECT_STATUSES: ProjectStatus[] = [
+  "draft",
+  "planned",
+  "active",
+  "on_hold",
+  "completed",
+  "cancelled",
+  "archived",
+];
+
+export const PROJECT_STATUS_META: Record<ProjectStatus, { label: string; tone: string }> = {
+  draft: { label: "Draft", tone: "bg-slate-500/10 text-slate-600 border-slate-500/20 dark:text-slate-300" },
+  planned: { label: "Planned", tone: "bg-sky-500/10 text-sky-700 border-sky-500/20 dark:text-sky-300" },
+  active: { label: "Active", tone: "bg-emerald-500/10 text-emerald-700 border-emerald-500/20 dark:text-emerald-300" },
+  on_hold: { label: "On hold", tone: "bg-amber-500/10 text-amber-700 border-amber-500/20 dark:text-amber-300" },
+  completed: { label: "Completed", tone: "bg-brand/10 text-brand border-brand/20" },
+  cancelled: { label: "Cancelled", tone: "bg-red-500/10 text-red-700 border-red-500/20 dark:text-red-300" },
+  archived: { label: "Archived", tone: "bg-muted text-muted-foreground border-border" },
+};
+
+export const PRIORITIES: ProjectPriority[] = ["low", "medium", "high", "critical"];
+
+export const PRIORITY_META: Record<ProjectPriority, { label: string; tone: string; dot: string }> = {
+  low: { label: "Low", tone: "text-slate-500", dot: "bg-slate-400" },
+  medium: { label: "Medium", tone: "text-sky-600 dark:text-sky-400", dot: "bg-sky-500" },
+  high: { label: "High", tone: "text-amber-600 dark:text-amber-400", dot: "bg-amber-500" },
+  critical: { label: "Critical", tone: "text-red-600 dark:text-red-400", dot: "bg-red-500" },
+};
+
+export const TASK_STATUSES: TaskStatus[] = [
+  "backlog",
+  "ready",
+  "in_progress",
+  "blocked",
+  "submitted",
+  "changes_requested",
+  "approved",
+  "cancelled",
+];
+
+export const TASK_STATUS_META: Record<TaskStatus, { label: string; tone: string; dot: string }> = {
+  backlog: { label: "Backlog", tone: "bg-slate-500/10 text-slate-600 border-slate-500/20 dark:text-slate-300", dot: "bg-slate-400" },
+  ready: { label: "Ready", tone: "bg-sky-500/10 text-sky-700 border-sky-500/20 dark:text-sky-300", dot: "bg-sky-500" },
+  in_progress: { label: "In progress", tone: "bg-brand/10 text-brand border-brand/20", dot: "bg-brand" },
+  blocked: { label: "Blocked", tone: "bg-red-500/10 text-red-700 border-red-500/20 dark:text-red-300", dot: "bg-red-500" },
+  submitted: { label: "Submitted", tone: "bg-violet-500/10 text-violet-700 border-violet-500/20 dark:text-violet-300", dot: "bg-violet-500" },
+  changes_requested: { label: "Changes requested", tone: "bg-amber-500/10 text-amber-700 border-amber-500/20 dark:text-amber-300", dot: "bg-amber-500" },
+  approved: { label: "Approved", tone: "bg-emerald-500/10 text-emerald-700 border-emerald-500/20 dark:text-emerald-300", dot: "bg-emerald-500" },
+  cancelled: { label: "Cancelled", tone: "bg-muted text-muted-foreground border-border", dot: "bg-muted-foreground" },
+};
+
+export const OPEN_TASK_STATUSES: TaskStatus[] = [
+  "backlog",
+  "ready",
+  "in_progress",
+  "blocked",
+  "submitted",
+  "changes_requested",
+];
+
+export const WORK_STATUSES = ["not_started", "in_progress", "completed", "on_hold", "cancelled"] as const;
+
+export const PROJECT_ROLES: ProjectRole[] = ["owner", "manager", "lead", "reviewer", "contributor", "viewer"];
+
+export const PROJECT_ROLE_META: Record<ProjectRole, { label: string; description: string }> = {
+  owner: { label: "Owner", description: "Full control, billing and deletion" },
+  manager: { label: "Project manager", description: "Runs the project and team" },
+  lead: { label: "Team lead", description: "Plans work and assigns tasks" },
+  reviewer: { label: "Reviewer", description: "Reviews and approves submissions" },
+  contributor: { label: "Contributor", description: "Works on assigned tasks" },
+  viewer: { label: "Viewer", description: "Read-only access" },
+};
+
+export const USER_ROLE_LABEL: Record<UserRole, string> = { user: "Member", admin: "Super admin" };
+
+export const PROJECT_VISIBILITIES: ProjectVisibility[] = ["private", "members", "public"];
+
+export const PROJECT_CATEGORIES = [
+  "Software",
+  "Product",
+  "Marketing",
+  "Operations",
+  "Design",
+  "Research",
+  "Construction",
+  "Education",
+  "Finance",
+  "Consulting",
+  "Nonprofit",
+  "Event",
+  "Other",
+];
+
+export const HIERARCHY_PRESETS: { label: string; level1: string; level2: string }[] = [
+  { label: "Phase → Batch → Task", level1: "Phase", level2: "Batch" },
+  { label: "Term → Module → Task", level1: "Term", level2: "Module" },
+  { label: "Stage → Work package → Task", level1: "Stage", level2: "Work package" },
+  { label: "Milestone group → Sprint → Task", level1: "Milestone group", level2: "Sprint" },
+  { label: "Quarter → Team → Task", level1: "Quarter", level2: "Team" },
+];
+
+export const STORAGE_WARNING_THRESHOLDS = [80, 90, 100];
+
+export const NOTIFICATION_PAGE_SIZE = 20;
+export const MESSAGES_PAGE_SIZE = 40;
+export const TASKS_PAGE_SIZE = 25;

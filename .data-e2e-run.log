@@ -1,0 +1,12 @@
+[warmup] /app/admin/pricing 8802ms
+[warmup] login action warm
+
+Running 5 tests using 1 worker
+
+  ok 1 [chromium] › tests\e2e\members-review.spec.ts:60:3 › team invitations and reviewer approval › the owner invites an existing account as reviewer (6.1s)
+  ok 2 [chromium] › tests\e2e\members-review.spec.ts:74:3 › team invitations and reviewer approval › the invited member accepts and joins the project (10.7s)
+  ok 3 [chromium] › tests\e2e\members-review.spec.ts:83:3 › team invitations and reviewer approval › the submission appears in the reviewer's queue and is approved (10.6s)
+  ok 4 [chromium] › tests\e2e\members-review.spec.ts:97:3 › team invitations and reviewer approval › approved work becomes locked history (5.4s)
+  ok 5 [chromium] › tests\e2e\members-review.spec.ts:105:3 › team invitations and reviewer approval › the owner's review queue no longer lists the task (3.3s)
+
+  5 passed (4.5m)

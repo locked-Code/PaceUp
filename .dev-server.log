@@ -1,0 +1,252 @@
+   ▲ Next.js 15.5.29
+   - Local:        http://localhost:3100
+   - Network:      http://172.28.0.1:3100
+   - Environments: .env.local
+   - Experiments (use with caution):
+     · serverActions
+
+ ✓ Starting...
+ ✓ Ready in 6.2s
+ ○ Compiling / ...
+ ✓ Compiled / in 18.8s (1241 modules)
+ ⨯ [Error: Slot failed to slot onto its children. Expected a single React element child or `Slottable`.] {
+  digest: '213678633'
+}
+ ⨯ [Error: Slot failed to slot onto its children. Expected a single React element child or `Slottable`.] {
+  digest: '213678633'
+}
+ ⨯ [Error: Slot failed to slot onto its children. Expected a single React element child or `Slottable`.] {
+  digest: '213678633'
+}
+ ⨯ [Error: Slot failed to slot onto its children. Expected a single React element child or `Slottable`.] {
+  digest: '2330821612'
+}
+ ⨯ [Error: Slot failed to slot onto its children. Expected a single React element child or `Slottable`.] {
+  digest: '2330821612'
+}
+ ⨯ [Error: Slot failed to slot onto its children. Expected a single React element child or `Slottable`.] {
+  digest: '1711221772'
+}
+ ⨯ [Error: Slot failed to slot onto its children. Expected a single React element child or `Slottable`.] {
+  digest: '213678633'
+}
+ ⨯ [Error: Slot failed to slot onto its children. Expected a single React element child or `Slottable`.] {
+  digest: '213678633'
+}
+ ⨯ [Error: Slot failed to slot onto its children. Expected a single React element child or `Slottable`.] {
+  digest: '3049060775'
+}
+ GET / 500 in 23272ms
+ ○ Compiling /pricing ...
+ ✓ Compiled /pricing in 4.4s (1232 modules)
+ ⨯ [Error: Slot failed to slot onto its children. Expected a single React element child or `Slottable`.] {
+  digest: '4000042464'
+}
+ ⨯ [Error: Slot failed to slot onto its children. Expected a single React element child or `Slottable`.] {
+  digest: '4000042464'
+}
+ ⨯ [Error: Slot failed to slot onto its children. Expected a single React element child or `Slottable`.] {
+  digest: '3969282944'
+}
+ ⨯ [Error: Slot failed to slot onto its children. Expected a single React element child or `Slottable`.] {
+  digest: '213678633'
+}
+ ⨯ [Error: Slot failed to slot onto its children. Expected a single React element child or `Slottable`.] {
+  digest: '1212554213'
+}
+ GET /pricing 500 in 5354ms
+ ○ Compiling /login ...
+ ✓ Compiled /login in 4.9s (1589 modules)
+ GET /login 200 in 6090ms
+ ○ Compiling /register ...
+ ✓ Compiled /register in 1239ms (1603 modules)
+ GET /register 200 in 1748ms
+ ○ Compiling /legal/[slug] ...
+ ✓ Compiled /legal/[slug] in 1044ms (1612 modules)
+ ⨯ [Error: Slot failed to slot onto its children. Expected a single React element child or `Slottable`.] {
+  digest: '1212554213'
+}
+ GET /legal/security 500 in 3407ms
+ ○ Compiling /contact ...
+ ✓ Compiled /contact in 3.8s (1631 modules)
+ ⨯ [Error: Slot failed to slot onto its children. Expected a single React element child or `Slottable`.] {
+  digest: '1212554213'
+}
+ GET /contact 500 in 4259ms
+ ○ Compiling /dev/mail ...
+ ✓ Compiled /dev/mail in 1847ms (1633 modules)
+ GET /dev/mail 200 in 2128ms
+ ○ Compiling / ...
+ ✓ Compiled / in 3.1s (1647 modules)
+ GET / 200 in 3947ms
+ GET /pricing 200 in 485ms
+ GET /legal/security 200 in 283ms
+ GET /contact 200 in 221ms
+ GET /pricing 200 in 437ms
+ GET / 200 in 740ms
+ ✓ Compiled in 1569ms (457 modules)
+ ✓ Compiled in 734ms (457 modules)
+ ✓ Compiled in 1092ms (457 modules)
+ ✓ Compiled in 1182ms (457 modules)
+ ✓ Compiled in 853ms (457 modules)
+ ✓ Compiled in 1472ms (457 modules)
+ ✓ Compiled in 1872ms (457 modules)
+ ✓ Compiled in 1431ms (457 modules)
+ ✓ Compiled in 409ms (457 modules)
+ ✓ Compiled in 1552ms (457 modules)
+ ✓ Compiled in 883ms (457 modules)
+ ✓ Compiled in 392ms (457 modules)
+ ✓ Compiled in 964ms (457 modules)
+ ✓ Compiled in 356ms (457 modules)
+ ✓ Compiled in 792ms (457 modules)
+ ✓ Compiled in 362ms (457 modules)
+ ✓ Compiled in 376ms (457 modules)
+ ✓ Compiled in 902ms (457 modules)
+ ✓ Compiled in 6.9s (457 modules)
+ ✓ Compiled in 2.3s (457 modules)
+ ✓ Compiled in 1115ms (457 modules)
+ ✓ Compiled in 956ms (457 modules)
+ ✓ Compiled in 280ms (457 modules)
+ ✓ Compiled in 446ms (457 modules)
+ ✓ Compiled in 2.9s (457 modules)
+ ✓ Compiled in 1564ms (457 modules)
+ ✓ Compiled in 1886ms (457 modules)
+ ✓ Compiled in 947ms (457 modules)
+ ✓ Compiled in 579ms (457 modules)
+ ✓ Compiled in 1527ms (457 modules)
+ ✓ Compiled in 478ms (457 modules)
+ ✓ Compiled in 659ms (457 modules)
+ ✓ Compiled in 1291ms (457 modules)
+ ✓ Compiled in 360ms (457 modules)
+ ✓ Compiled in 1451ms (457 modules)
+ ✓ Compiled in 755ms (457 modules)
+ ✓ Compiled in 960ms (457 modules)
+ ✓ Compiled in 303ms (457 modules)
+ ✓ Compiled in 550ms (457 modules)
+ ✓ Compiled in 445ms (457 modules)
+ ✓ Compiled in 1125ms (443 modules)
+ ✓ Compiled in 263ms (457 modules)
+ ✓ Compiled in 1118ms (457 modules)
+ ✓ Compiled in 1241ms (457 modules)
+ ✓ Compiled in 402ms (457 modules)
+ ✓ Compiled in 435ms (457 modules)
+ ✓ Compiled in 1673ms (457 modules)
+ ✓ Compiled in 1000ms (457 modules)
+ ✓ Compiled in 1261ms (443 modules)
+ ✓ Compiled in 737ms (457 modules)
+ ✓ Compiled in 703ms (457 modules)
+ ✓ Compiled in 684ms (457 modules)
+ ✓ Compiled in 635ms (457 modules)
+ ✓ Compiled in 8.4s (457 modules)
+ ✓ Compiled in 1294ms (457 modules)
+ ✓ Compiled in 897ms (457 modules)
+ ✓ Compiled in 1725ms (457 modules)
+ ✓ Compiled in 264ms (457 modules)
+ ✓ Compiled in 293ms (457 modules)
+ ✓ Compiled in 997ms (457 modules)
+ ✓ Compiled in 855ms (457 modules)
+ ✓ Compiled in 840ms (457 modules)
+ ✓ Compiled in 455ms (457 modules)
+ ✓ Compiled in 1156ms (457 modules)
+ ✓ Compiled in 2.2s (457 modules)
+ ✓ Compiled in 984ms (457 modules)
+ ✓ Compiled in 1813ms (457 modules)
+ ✓ Compiled in 1052ms (457 modules)
+ ✓ Compiled in 868ms (457 modules)
+ ✓ Compiled in 1819ms (457 modules)
+ ✓ Compiled in 1505ms (457 modules)
+ ✓ Compiled in 953ms (457 modules)
+ ✓ Compiled in 805ms (457 modules)
+ ✓ Compiled in 953ms (457 modules)
+ ✓ Compiled in 611ms (457 modules)
+ ✓ Compiled in 689ms (457 modules)
+ ✓ Compiled in 875ms (457 modules)
+ ✓ Compiled in 1205ms (457 modules)
+ ✓ Compiled in 1102ms (457 modules)
+ ✓ Compiled in 946ms (457 modules)
+ ✓ Compiled in 1085ms (457 modules)
+ ✓ Compiled in 2s (457 modules)
+ ✓ Compiled in 1133ms (457 modules)
+ ✓ Compiled in 893ms (457 modules)
+ ✓ Compiled in 1527ms (457 modules)
+ ✓ Compiled in 852ms (457 modules)
+ ✓ Compiled in 1064ms (457 modules)
+ ✓ Compiled in 1923ms (457 modules)
+ ✓ Compiled in 1217ms (457 modules)
+ ✓ Compiled in 1087ms (457 modules)
+ ✓ Compiled in 2s (457 modules)
+ ✓ Compiled in 1405ms (443 modules)
+ ✓ Compiled in 1635ms (457 modules)
+ ✓ Compiled in 670ms (457 modules)
+ ✓ Compiled in 1261ms (457 modules)
+ ✓ Compiled in 1455ms (457 modules)
+ ✓ Compiled in 1504ms (457 modules)
+ ✓ Compiled in 2.4s (457 modules)
+ ✓ Compiled in 1695ms (457 modules)
+ ✓ Compiled in 987ms (457 modules)
+ ✓ Compiled in 1146ms (457 modules)
+ ✓ Compiled in 1381ms (443 modules)
+ ✓ Compiled in 1343ms (457 modules)
+ ✓ Compiled in 1125ms (457 modules)
+ ✓ Compiled in 2.7s (457 modules)
+ ✓ Compiled in 2.1s (457 modules)
+ ✓ Compiled in 1485ms (457 modules)
+ ✓ Compiled in 729ms (457 modules)
+ ✓ Compiled in 1962ms (457 modules)
+ ✓ Compiled in 1435ms (457 modules)
+ ✓ Compiled in 1526ms (457 modules)
+ ✓ Compiled in 1274ms (443 modules)
+ ✓ Compiled in 1182ms (457 modules)
+ ✓ Compiled in 1085ms (457 modules)
+ ✓ Compiled in 1175ms (457 modules)
+ ✓ Compiled in 2.9s (457 modules)
+ ✓ Compiled in 1932ms (457 modules)
+ ✓ Compiled in 1282ms (457 modules)
+ ✓ Compiled in 1219ms (457 modules)
+ ✓ Compiled in 1117ms (457 modules)
+ ✓ Compiled in 2.5s (457 modules)
+ ✓ Compiled in 1371ms (457 modules)
+ ✓ Compiled in 1530ms (457 modules)
+ ✓ Compiled in 1960ms (457 modules)
+ ✓ Compiled in 1218ms (457 modules)
+ ✓ Compiled in 1182ms (457 modules)
+ ✓ Compiled in 5s (457 modules)
+ ✓ Compiled in 1878ms (457 modules)
+ ✓ Compiled in 2.1s (457 modules)
+ ✓ Compiled in 4.2s (457 modules)
+ ✓ Compiled in 1102ms (457 modules)
+ ✓ Compiled in 812ms (457 modules)
+ ✓ Compiled in 1597ms (457 modules)
+ ✓ Compiled in 839ms (457 modules)
+ ✓ Compiled in 1293ms (457 modules)
+ ✓ Compiled in 1291ms (457 modules)
+ ✓ Compiled in 1164ms (457 modules)
+ ✓ Compiled in 1093ms (457 modules)
+ ✓ Compiled in 1480ms (443 modules)
+ ✓ Compiled in 1620ms (457 modules)
+ ✓ Compiled in 2.3s (457 modules)
+ ✓ Compiled in 1368ms (457 modules)
+ ✓ Compiled in 3.3s (457 modules)
+ ✓ Compiled in 1635ms (457 modules)
+ ✓ Compiled in 1458ms (457 modules)
+ ✓ Compiled in 1135ms (457 modules)
+ ✓ Compiled in 1496ms (457 modules)
+ ✓ Compiled in 1219ms (457 modules)
+ ✓ Compiled in 1291ms (457 modules)
+ ✓ Compiled in 1838ms (457 modules)
+ ✓ Compiled in 1567ms (457 modules)
+ ✓ Compiled in 1226ms (457 modules)
+ ✓ Compiled in 2.9s (457 modules)
+ ✓ Compiled in 999ms (457 modules)
+ ✓ Compiled in 1480ms (457 modules)
+ ⚠ Found a change in next.config.ts. Restarting the server to apply the changes...
+   ▲ Next.js 15.5.29
+   - Local:        http://localhost:3100
+   - Network:      http://172.28.0.1:3100
+   - Environments: .env.local
+   - Experiments (use with caution):
+     · serverActions
+
+ ✓ Starting...
+ ✓ Ready in 6s
+   Reload env: .env.local
