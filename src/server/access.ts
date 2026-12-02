@@ -1,7 +1,10 @@
+import { cookies } from "next/headers";
 import { getStore } from "@/lib/db";
+import { PASSCODE_TICKET_COOKIE } from "@/lib/constants";
+import { verifyPasscodeTicket } from "@/lib/auth/jwt";
 import type { AuditLog, Project, ProjectMember, User } from "@/lib/types";
 import { AppError } from "@/lib/errors";
-import { can, type Capability } from "@/lib/permissions";
+import { canMember, type Capability } from "@/lib/permissions";
 import { nowIso } from "@/lib/utils";
 
 export async function logAudit(input: {
@@ -58,7 +61,7 @@ export async function requireProjectAccess(
   if (!membership || membership.status !== "active") {
     throw new AppError("You do not have access to this project.", { status: 403, code: "forbidden" });
   }
-  if (capability && !can(membership.role, membership.status, capability)) {
+  if (capability && !canMember(membership, capability)) {
     throw new AppError("Your project role does not allow this action.", { status: 403, code: "insufficient_role" });
   }
   if (project.status === "archived" && capability && capability !== "project.view") {
@@ -72,6 +75,13 @@ export async function requireProjectAccess(
 
 export async function requireProjectMember(projectId: string, user: User): Promise<ProjectAccess> {
   return requireProjectAccess(projectId, user, "project.view");
+}
+
+export async function hasProjectPasscodeTicket(projectId: string, userId: string): Promise<boolean> {
+  const store = await cookies();
+  const token = store.get(`${PASSCODE_TICKET_COOKIE}_${projectId}`)?.value;
+  const ticket = await verifyPasscodeTicket(token);
+  return Boolean(ticket && ticket.sub === userId && ticket.projectId === projectId);
 }
 
 export async function listActiveMemberships(userId: string): Promise<ProjectMember[]> {

@@ -83,16 +83,40 @@ async function load(): Promise<void> {
   return s.loading;
 }
 
+// OneDrive sync and Windows antivirus briefly lock db.json during a replace,
+// and other processes (seed scripts, tests) may write concurrently. Retry the
+// atomic rename instead of failing the whole mutation.
+const RETRYABLE_RENAME_CODES = new Set(["EPERM", "EBUSY", "EACCES"]);
+
+async function renameWithRetry(from: string, to: string): Promise<void> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      await fs.rename(from, to);
+      return;
+    } catch (err: any) {
+      if (!RETRYABLE_RENAME_CODES.has(err?.code) || attempt >= 9) throw err;
+      await new Promise((resolve) => setTimeout(resolve, 40 * (attempt + 1)));
+    }
+  }
+}
+
 async function persist(): Promise<void> {
   const s = state();
-  s.writeChain = s.writeChain.then(async () => {
+  const write = s.writeChain.then(async () => {
     await ensureDataDir();
     const dbPath = filePath("db.json");
-    const tmp = `${dbPath}.tmp`;
+    const tmp = `${dbPath}.${process.pid}.${Math.random().toString(36).slice(2, 10)}.tmp`;
     await fs.writeFile(tmp, JSON.stringify(s.data), "utf8");
-    await fs.rename(tmp, dbPath);
+    try {
+      await renameWithRetry(tmp, dbPath);
+    } catch (err) {
+      await fs.unlink(tmp).catch(() => undefined);
+      throw err;
+    }
   });
-  return s.writeChain;
+  // Keep the chain usable after a failed write so later saves still run.
+  s.writeChain = write.catch(() => undefined);
+  return write;
 }
 
 /** Serialize a read-modify-write sequence across the local store. */

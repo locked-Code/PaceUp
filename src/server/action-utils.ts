@@ -13,7 +13,7 @@ export async function runAction<T>(fn: () => Promise<ActionResult<T>>): Promise<
   } catch (err) {
     if (isNextControlError(err)) throw err;
     if (err instanceof AppError) {
-      return fail(err.message, (err as AppError & { fieldErrors?: Record<string, string[]> }).fieldErrors);
+      return fail(err.message, (err as AppError & { fieldErrors?: Record<string, string[]> }).fieldErrors, err.code);
     }
     console.error("[paceup:action]", err);
     const message = err instanceof Error ? err.message : "Unexpected error";

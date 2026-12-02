@@ -157,26 +157,46 @@ export async function runAiAssist(
     .filter(Boolean)
     .join("\n\n");
 
-  const model = process.env.GEMINI_MODEL ?? "gemini-2.0-flash";
+  const models = (process.env.GEMINI_MODEL ?? "gemini-3.8-flash,gemini-flash-lite-latest")
+    .split(",")
+    .map((entry) => entry.trim())
+    .filter(Boolean);
   const apiKey = process.env.GEMINI_API_KEY;
-  const res = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey! },
-      body: JSON.stringify({
-        systemInstruction: { parts: [{ text: SYSTEM_PROMPT }] },
-        contents: [{ role: "user", parts: [{ text: userText }] }],
-        generationConfig: { temperature: 0.5, maxOutputTokens: 1600 },
-      }),
-      cache: "no-store",
+  const requestBody = {
+    systemInstruction: { parts: [{ text: SYSTEM_PROMPT }] },
+    contents: [{ role: "user", parts: [{ text: userText }] }],
+    generationConfig: { temperature: 0.5, maxOutputTokens: 1600 },
+  };
+
+  // Fall back to the next model when the preferred one is overloaded or retired.
+  let res: Response | null = null;
+  let body: GeminiResponse | null = null;
+  let model = models[0];
+  search: for (const candidate of models) {
+    model = candidate;
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      res = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(candidate)}:generateContent`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey! },
+          body: JSON.stringify(requestBody),
+          cache: "no-store",
+        }
+      );
+      body = (await res.json().catch(() => null)) as GeminiResponse | null;
+      if (res.ok && body) break search;
+      if (attempt === 0 && res.status >= 500) {
+        await new Promise((resolve) => setTimeout(resolve, 1000));
+        continue;
+      }
+      break;
     }
-  );
-  const body = (await res.json().catch(() => null)) as GeminiResponse | null;
+  }
   const db = getStore();
   const now = new Date().toISOString();
 
-  if (!res.ok || !body) {
+  if (!res || !res.ok || !body) {
     await db.collection<AiUsage>("ai_usage").insert({
       id: crypto.randomUUID(),
       userId: user.id,

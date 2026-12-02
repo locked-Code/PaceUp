@@ -49,7 +49,11 @@ export default async function StoragePage() {
     <div className="space-y-5">
       <PageHeader
         title="Storage"
-        description={`Files you own across your projects. ${summary.provider === "cloudinary" ? "Stored with Cloudinary via signed uploads." : "Stored on this server (local driver)."}`}
+        description={`Files you own across your projects. ${
+          summary.provider === "r2"
+            ? "Stored in Cloudflare R2 and served through short-lived signed links."
+            : "Stored on this server (local driver)."
+        }`}
         actions={
           <Button asChild size="sm">
             <Link href="/app/billing">Upgrade storage</Link>

@@ -20,6 +20,8 @@ export default async function SettingsPage() {
           emailVerified: user.emailVerified,
           phone: user.phone ?? null,
           phoneVerified: user.phoneVerified,
+          passcodeSet: Boolean(user.passcodeHash),
+          passcodeScopes: user.passcodeScopes?.length ? user.passcodeScopes : ["app"],
           country: user.country ?? null,
           timezone: user.timezone,
           profession: user.profession ?? null,

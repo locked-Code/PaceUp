@@ -1,7 +1,6 @@
 "use client";
 
 import * as React from "react";
-import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   BadgeCheck,
@@ -14,18 +13,35 @@ import {
   UserRound,
 } from "lucide-react";
 import { toast } from "sonner";
-import type { ProfileVisibility, UserPreferences } from "@/lib/types";
+import type { PasscodeScope, ProfileVisibility, UserPreferences } from "@/lib/types";
 import { ACCENT_PRESETS } from "@/lib/accents";
-import { cn } from "@/lib/utils";
+import { THEME_MODES } from "@/lib/constants";
+import { useTheme } from "@/components/theme/theme-provider";
+import { cn, timeAgo } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Alert, Field } from "@/components/ui/alert";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Input, Textarea } from "@/components/ui/input";
+import { OtpInput } from "@/components/ui/otp-input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/controls";
+import {
+  clearOfflinePages,
+  getOfflineSettings,
+  lastSyncAt,
+  saveOfflineSettings,
+  syncPagesFromCloud,
+  type OfflineSettings,
+} from "@/lib/offline";
+import {
+  pendingChangeCount,
+  QUEUE_EVENT,
+  uploadQueuedChanges,
+} from "@/lib/offline-queue";
 import { UserAvatar } from "@/components/ui/avatar";
+import { logEvent } from "@/lib/action-log";
 import {
   Dialog,
   DialogContent,
@@ -42,12 +58,15 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import {
+  changePasscodeAction,
   changePasswordAction,
   deleteAccountAction,
   resendVerificationAction,
   resetTutorialsAction,
   revokeAllSessionsAction,
+  setPasscodeAction,
   updateAppearanceAction,
+  updatePasscodeScopesAction,
   updateProfileAction,
 } from "@/server/actions/auth";
 
@@ -57,6 +76,8 @@ export interface SettingsUser {
   emailVerified: boolean;
   phone: string | null;
   phoneVerified: boolean;
+  passcodeSet: boolean;
+  passcodeScopes: PasscodeScope[];
   country: string | null;
   timezone: string;
   profession: string | null;
@@ -70,6 +91,22 @@ export interface SettingsUser {
   prefs: UserPreferences;
   lastLoginAt: string | null;
 }
+
+const PASSCODE_SCOPE_OPTIONS: { value: PasscodeScope; label: string; hint: string }[] = [
+  {
+    value: "app",
+    label: "Opening PaceUp",
+    hint: "Ask before the clock screen whenever the app reloads or a new tab starts.",
+  },
+  { value: "billing", label: "Accessing billing", hint: "Ask before opening billing and plan pages." },
+  {
+    value: "billingActions",
+    label: "Making billing changes",
+    hint: "Ask before payments, plan changes, cancellations and refunds.",
+  },
+  { value: "tasks", label: "Accessing tasks", hint: "Ask before opening your task list." },
+  { value: "projects", label: "Opening projects", hint: "Ask before opening any project workspace." },
+];
 
 const VISIBILITY_COPY: Record<ProfileVisibility, string> = {
   public: "Anyone with the link can see your profile and public portfolio.",
@@ -134,6 +171,7 @@ function ChipEditor({
 
 export function SettingsView({ user }: { user: SettingsUser }) {
   const router = useRouter();
+  const theme = useTheme();
   const [busy, setBusy] = React.useState<string | null>(null);
   const [errors, setErrors] = React.useState<Record<string, string>>({});
 
@@ -164,10 +202,138 @@ export function SettingsView({ user }: { user: SettingsUser }) {
   const [current, setCurrent] = React.useState("");
   const [next, setNext] = React.useState("");
   const [confirm, setConfirm] = React.useState("");
+  const [currentPasscode, setCurrentPasscode] = React.useState("");
+  const [newPasscode, setNewPasscode] = React.useState("");
+  const [confirmPasscode, setConfirmPasscode] = React.useState("");
+  const [passcodeScopes, setPasscodeScopes] = React.useState<PasscodeScope[]>(
+    user.passcodeScopes?.length ? user.passcodeScopes : ["app"]
+  );
+  const [offlineSettings, setOfflineSettings] = React.useState<OfflineSettings>({
+    autoDownload: false,
+    autoUpload: true,
+  });
+  const [pendingCount, setPendingCount] = React.useState(0);
+  const [online, setOnline] = React.useState(true);
+  const [lastDownloadAt, setLastDownloadAt] = React.useState(0);
+
+  React.useEffect(() => {
+    setOfflineSettings(getOfflineSettings());
+    setPendingCount(pendingChangeCount());
+    setOnline(navigator.onLine);
+    setLastDownloadAt(lastSyncAt());
+    const onQueue = () => setPendingCount(pendingChangeCount());
+    const onConnection = () => setOnline(navigator.onLine);
+    window.addEventListener(QUEUE_EVENT, onQueue);
+    window.addEventListener("online", onConnection);
+    window.addEventListener("offline", onConnection);
+    return () => {
+      window.removeEventListener(QUEUE_EVENT, onQueue);
+      window.removeEventListener("online", onConnection);
+      window.removeEventListener("offline", onConnection);
+    };
+  }, []);
+
+  function updateOfflineSetting(key: keyof OfflineSettings, value: boolean) {
+    const next = { ...offlineSettings, [key]: value };
+    setOfflineSettings(next);
+    saveOfflineSettings(next);
+  }
+
+  async function syncOffline() {
+    setBusy("offline-sync");
+    try {
+      const result = await syncPagesFromCloud();
+      setLastDownloadAt(lastSyncAt());
+      logEvent(
+        "sync",
+        "pages.sync_requested",
+        result.ok > 0
+          ? `Manual sync downloaded ${result.ok} page${result.ok === 1 ? "" : "s"}${result.failed ? `; ${result.failed} failed` : ""}.`
+          : "Manual sync downloaded nothing; the device may be offline.",
+        result.ok > 0 ? "success" : "failed"
+      );
+      if (result.ok === 0) toast.error("Nothing could be downloaded. Check your connection and try again.");
+      else
+        toast.success(
+          `Downloaded ${result.ok} page${result.ok === 1 ? "" : "s"} for offline use${result.failed ? `; ${result.failed} failed` : ""}.`
+        );
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function clearOffline() {
+    setBusy("offline-clear");
+    await clearOfflinePages();
+    logEvent("sync", "pages.cleared", "Removed the downloaded offline pages from this device.", "success");
+    setLastDownloadAt(0);
+    setBusy(null);
+    toast.success("Downloaded pages were removed from this device.");
+  }
+
+  async function uploadNow() {
+    setBusy("offline-upload");
+    const result = await uploadQueuedChanges();
+    setBusy(null);
+    setPendingCount(pendingChangeCount());
+    logEvent(
+      "sync",
+      "changes.manual_upload",
+      `${result.uploaded} queued change${result.uploaded === 1 ? "" : "s"} uploaded; ${result.failed} failed.`,
+      result.failed > 0 ? "failed" : "success"
+    );
+    if (result.failed > 0) toast.error(`${result.failed} change${result.failed === 1 ? "" : "s"} still could not upload.`);
+    if (result.uploaded > 0) {
+      toast.success(`${result.uploaded} queued change${result.uploaded === 1 ? "" : "s"} uploaded.`);
+      router.refresh();
+    }
+  }
   const [revokeOpen, setRevokeOpen] = React.useState(false);
   const [deleteOpen, setDeleteOpen] = React.useState(false);
+  const [wipeOpen, setWipeOpen] = React.useState(false);
   const [deletePassword, setDeletePassword] = React.useState("");
   const [deleteConfirm, setDeleteConfirm] = React.useState("");
+
+  async function wipeDeviceData() {
+    setBusy("wipe");
+    try {
+      for (const store of [window.localStorage, window.sessionStorage]) {
+        for (let index = store.length - 1; index >= 0; index -= 1) {
+          const key = store.key(index);
+          if (key?.startsWith("paceup")) store.removeItem(key);
+        }
+      }
+      if ("caches" in window) {
+        const names = await caches.keys();
+        await Promise.all(names.filter((name) => name.startsWith("paceup")).map((name) => caches.delete(name)));
+      }
+      try {
+        const factory = indexedDB as IDBFactory & { databases?: () => Promise<IDBDatabaseInfo[]> };
+        if (factory.databases) {
+          const dbs = await factory.databases();
+          await Promise.all(
+            dbs
+              .filter((db) => db.name?.startsWith("paceup"))
+              .map(
+                (db) =>
+                  new Promise<void>((resolve) => {
+                    const request = indexedDB.deleteDatabase(db.name!);
+                    request.onsuccess = request.onerror = request.onblocked = () => resolve();
+                  })
+              )
+          );
+        }
+      } catch {
+        /* IndexedDB may be unavailable in private mode */
+      }
+      logEvent("sync", "storage.device_cleared", "Cleared this device's local app data.", "success");
+      toast.success("Local app data cleared. Reloading…");
+      window.setTimeout(() => window.location.reload(), 700);
+    } finally {
+      setBusy(null);
+      setWipeOpen(false);
+    }
+  }
 
   function setProfileField<K extends keyof typeof profile>(key: K, value: (typeof profile)[K]) {
     setProfile((prev) => ({ ...prev, [key]: value }));
@@ -202,9 +368,6 @@ export function SettingsView({ user }: { user: SettingsUser }) {
       return;
     }
     toast.success(result.message ?? "Profile saved.");
-    if (result.data?.requiresPhoneVerification) {
-      toast.info("Your phone number changed. Check the verification step to confirm it.", { duration: 6000 });
-    }
     router.refresh();
   }
 
@@ -243,6 +406,49 @@ export function SettingsView({ user }: { user: SettingsUser }) {
     toast.success(result.message ?? "Password changed.");
   }
 
+  async function savePasscode(event: React.FormEvent) {
+    event.preventDefault();
+    setBusy("passcode");
+    setErrors({});
+    const result = user.passcodeSet
+      ? await changePasscodeAction({
+          current: currentPasscode,
+          passcode: newPasscode,
+          confirm: confirmPasscode,
+          scopes: passcodeScopes,
+        })
+      : await setPasscodeAction({ passcode: newPasscode, confirm: confirmPasscode, scopes: passcodeScopes });
+    setBusy(null);
+    if (!result.ok) {
+      applyFieldErrors(result.fieldErrors);
+      toast.error(result.error);
+      return;
+    }
+    setCurrentPasscode("");
+    setNewPasscode("");
+    setConfirmPasscode("");
+    toast.success(result.message ?? "Passcode updated.");
+    router.refresh();
+  }
+
+  async function savePasscodeScopes() {
+    setBusy("scopes");
+    const result = await updatePasscodeScopesAction({ scopes: passcodeScopes });
+    setBusy(null);
+    if (!result.ok) {
+      toast.error(result.error);
+      return;
+    }
+    toast.success(result.message ?? "Passcode protection updated.");
+    router.refresh();
+  }
+
+  function togglePasscodeScope(scope: PasscodeScope) {
+    setPasscodeScopes((current) =>
+      current.includes(scope) ? current.filter((value) => value !== scope) : [...current, scope]
+    );
+  }
+
   async function resendVerification() {
     setBusy("verify");
     const result = await resendVerificationAction();
@@ -275,7 +481,7 @@ export function SettingsView({ user }: { user: SettingsUser }) {
       toast.error(result.error);
       return;
     }
-    toast.success("Product tour reset — it will reappear on your dashboard.");
+    toast.success("Product tour reset — it will reappear in your console.");
     router.refresh();
   }
 
@@ -304,6 +510,9 @@ export function SettingsView({ user }: { user: SettingsUser }) {
         <TabsTrigger value="security">
           <KeyRound className="size-3.5" /> Security
         </TabsTrigger>
+        <TabsTrigger value="offline">
+          <Download className="size-3.5" /> Offline
+        </TabsTrigger>
         <TabsTrigger value="account">
           <ShieldAlert className="size-3.5" /> Data & account
         </TabsTrigger>
@@ -331,7 +540,7 @@ export function SettingsView({ user }: { user: SettingsUser }) {
                 <Field label="Email" hint={user.emailVerified ? "Verified" : "Not verified yet"}>
                   <Input value={user.email} readOnly disabled />
                 </Field>
-                <Field label="Phone" error={errors.phone} hint={user.phoneVerified ? "Verified" : "Not verified"}>
+                <Field label="Phone" error={errors.phone} hint="Optional — no SMS verification is used">
                   <Input
                     value={profile.phone}
                     onChange={(e) => setProfileField("phone", e.target.value)}
@@ -463,15 +672,9 @@ export function SettingsView({ user }: { user: SettingsUser }) {
                 </div>
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-muted-foreground">Phone</span>
-                  {user.phoneVerified ? (
-                    <Badge variant="success" className="gap-1">
-                      <BadgeCheck className="size-3" /> Verified
-                    </Badge>
-                  ) : (
-                    <Button size="sm" variant="outline" asChild>
-                      <Link href="/verify-phone">Verify phone</Link>
-                    </Button>
-                  )}
+                  <span className="text-[12px] text-muted-foreground">
+                    {profile.phone.trim() ? "Optional profile field" : "Not added"}
+                  </span>
                 </div>
               </CardContent>
             </Card>
@@ -488,20 +691,23 @@ export function SettingsView({ user }: { user: SettingsUser }) {
             </CardHeader>
             <CardContent className="space-y-5">
               <div className="grid grid-cols-3 gap-2">
-                {(["light", "dark", "system"] as const).map((mode) => (
+                {THEME_MODES.map((mode) => (
                   <button
-                    key={mode}
+                    key={mode.id}
                     type="button"
-                    onClick={() => setPrefs((p) => ({ ...p, theme: mode }))}
+                    onClick={() => {
+                      setPrefs((p) => ({ ...p, theme: mode.id }));
+                      theme.setMode(mode.id);
+                    }}
                     className={cn(
-                      "flex h-16 flex-col items-center justify-center gap-1 rounded-[4px] border text-[12px] font-medium capitalize transition-colors",
-                      prefs.theme === mode
+                      "flex h-16 flex-col items-center justify-center gap-1 rounded-[4px] border text-[11px] font-medium transition-colors",
+                      prefs.theme === mode.id
                         ? "border-primary bg-primary/5 text-primary"
                         : "border-border bg-card text-muted-foreground hover:border-primary/40"
                     )}
                   >
                     <MonitorSmartphone className="size-4" />
-                    {mode}
+                    {mode.label}
                   </button>
                 ))}
               </div>
@@ -516,7 +722,10 @@ export function SettingsView({ user }: { user: SettingsUser }) {
                       title={accent.name}
                       aria-label={accent.name}
                       aria-pressed={prefs.accent === accent.id}
-                      onClick={() => setPrefs((p) => ({ ...p, accent: accent.id }))}
+                      onClick={() => {
+                        setPrefs((p) => ({ ...p, accent: accent.id }));
+                        theme.setAccent(accent.id);
+                      }}
                       className={cn(
                         "aspect-square rounded-[4px] border-2 transition-transform hover:scale-105",
                         prefs.accent === accent.id ? "border-foreground" : "border-transparent"
@@ -584,7 +793,7 @@ export function SettingsView({ user }: { user: SettingsUser }) {
               <CardDescription>Role-guided walkthrough of projects, tasks, and approvals.</CardDescription>
             </CardHeader>
             <CardContent className="space-y-3 text-[13px] text-muted-foreground">
-              <p>Reset the tour to see the guided checklist on your dashboard again.</p>
+              <p>Reset the tour to see the guided checklist in your console again.</p>
               <Button variant="outline" onClick={replayTour} disabled={busy === "tour"} className="w-full">
                 {busy === "tour" ? "Resetting…" : "Replay product tour"}
               </Button>
@@ -620,6 +829,121 @@ export function SettingsView({ user }: { user: SettingsUser }) {
 
           <Card>
             <CardHeader>
+              <CardTitle>5-digit app passcode</CardTitle>
+              <CardDescription>
+                {user.passcodeSet
+                  ? "Required before the clock screen whenever the app reloads. Enter your current passcode to replace it."
+                  : "Optionally add a 5-digit passcode. It is asked for before the clock screen whenever the app reloads."}
+              </CardDescription>
+            </CardHeader>
+            <CardContent>
+              <form onSubmit={savePasscode} className="space-y-4">
+                {user.passcodeSet && (
+                  <Field label="Current passcode" error={errors.current}>
+                    <OtpInput
+                      length={5}
+                      value={currentPasscode}
+                      onChange={setCurrentPasscode}
+                      disabled={busy === "passcode"}
+                      label="Current passcode"
+                    />
+                  </Field>
+                )}
+                <Field label={user.passcodeSet ? "New passcode" : "Passcode"} error={errors.passcode}>
+                  <OtpInput
+                    length={5}
+                    value={newPasscode}
+                    onChange={setNewPasscode}
+                    disabled={busy === "passcode"}
+                    label="New passcode"
+                  />
+                </Field>
+                <Field label="Confirm passcode" error={errors.confirm}>
+                  <OtpInput
+                    length={5}
+                    value={confirmPasscode}
+                    onChange={setConfirmPasscode}
+                    disabled={busy === "passcode"}
+                    label="Confirm passcode"
+                  />
+                </Field>
+
+                <div className="rounded-lg border border-border p-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="text-[12px] font-semibold uppercase tracking-[0.08em] text-muted-foreground">
+                      What it protects
+                    </p>
+                    <div className="flex gap-1">
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => setPasscodeScopes(PASSCODE_SCOPE_OPTIONS.map((option) => option.value))}
+                      >
+                        Select all
+                      </Button>
+                      <Button type="button" size="sm" variant="ghost" onClick={() => setPasscodeScopes([])}>
+                        Unselect all
+                      </Button>
+                    </div>
+                  </div>
+                  <div className="mt-2 space-y-1">
+                    {PASSCODE_SCOPE_OPTIONS.map((option) => {
+                      const checked = passcodeScopes.includes(option.value);
+                      return (
+                        <label
+                          key={option.value}
+                          className="flex cursor-pointer items-start gap-2.5 rounded-md px-1.5 py-1.5 hover:bg-muted/60"
+                        >
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() => togglePasscodeScope(option.value)}
+                            className="mt-0.5 size-4 shrink-0 accent-[hsl(var(--primary))]"
+                          />
+                          <span className="min-w-0">
+                            <span className="block text-[13px] font-medium">{option.label}</span>
+                            <span className="block text-[11px] leading-4 text-muted-foreground">{option.hint}</span>
+                          </span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                  {passcodeScopes.length === 0 && (
+                    <p className="mt-2 text-[11px] text-destructive">Select at least one feature to protect.</p>
+                  )}
+                  {user.passcodeSet && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      className="mt-2"
+                      onClick={() => void savePasscodeScopes()}
+                      disabled={busy === "scopes" || passcodeScopes.length === 0}
+                    >
+                      {busy === "scopes" ? "Saving…" : "Save protection"}
+                    </Button>
+                  )}
+                </div>
+
+                <Button
+                  type="submit"
+                  disabled={
+                    busy === "passcode" ||
+                    passcodeScopes.length === 0 ||
+                    newPasscode.length !== 5 ||
+                    confirmPasscode.length !== 5 ||
+                    (user.passcodeSet && currentPasscode.length !== 5)
+                  }
+                >
+                  {busy === "passcode" ? "Saving…" : user.passcodeSet ? "Change passcode" : "Set passcode"}
+                </Button>
+              </form>
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader>
               <CardTitle>Sessions</CardTitle>
               <CardDescription>Revoke every other device signed in to this account.</CardDescription>
             </CardHeader>
@@ -636,6 +960,143 @@ export function SettingsView({ user }: { user: SettingsUser }) {
               </Button>
             </CardContent>
           </Card>
+        </div>
+      </TabsContent>
+
+      <TabsContent value="offline">
+        <div className="grid gap-4 lg:grid-cols-[1fr_320px]">
+          <Card>
+            <CardHeader>
+              <CardTitle>Offline access</CardTitle>
+              <CardDescription>
+                Download the pages you use so they open without a connection. Task status changes, checklists and
+                comments made offline are queued on this device and upload when you reconnect.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              <div className="flex items-center justify-between gap-3 rounded-[4px] border border-border px-3 py-2.5">
+                <div>
+                  <p className="text-[13px] font-medium">Connection</p>
+                  <p className="text-[12px] text-muted-foreground">
+                    {online ? "Online — the cloud is reachable." : "Offline — working from this device only."}
+                  </p>
+                </div>
+                <span
+                  className={cn(
+                    "rounded-full px-2 py-1 text-[10px] font-semibold uppercase tracking-[0.12em]",
+                    online
+                      ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
+                      : "bg-amber-500/10 text-amber-700 dark:text-amber-300"
+                  )}
+                >
+                  {online ? "Online" : "Offline"}
+                </span>
+              </div>
+
+              <div className="flex flex-wrap gap-2">
+                <Button onClick={() => void syncOffline()} disabled={busy !== null || !online}>
+                  <Download />
+                  {busy === "offline-sync" ? "Downloading…" : "Sync from cloud"}
+                </Button>
+                <Button variant="outline" onClick={() => void clearOffline()} disabled={busy !== null}>
+                  {busy === "offline-clear" ? "Clearing…" : "Clear downloaded pages"}
+                </Button>
+              </div>
+              <p className="text-[11px] leading-4 text-muted-foreground">
+                {lastDownloadAt
+                  ? `Last download ${timeAgo(new Date(lastDownloadAt).toISOString())}.`
+                  : "No pages downloaded yet."}{" "}
+                Downloads are stored unencrypted for this device profile. Clear them on shared devices.
+              </p>
+
+              <div className="flex items-center justify-between rounded-[4px] border border-border px-3 py-2.5">
+                <div>
+                  <p className="text-[13px] font-medium">Auto-download</p>
+                  <p className="text-[12px] text-muted-foreground">
+                    Refresh the offline copy about every 12 hours while online.
+                  </p>
+                </div>
+                <Switch
+                  checked={offlineSettings.autoDownload}
+                  onCheckedChange={(checked) => updateOfflineSetting("autoDownload", checked)}
+                  aria-label="Auto-download pages"
+                />
+              </div>
+
+              <div className="flex items-center justify-between rounded-[4px] border border-border px-3 py-2.5">
+                <div>
+                  <p className="text-[13px] font-medium">Auto-upload changes</p>
+                  <p className="text-[12px] text-muted-foreground">
+                    Send queued task changes as soon as the connection returns.
+                  </p>
+                </div>
+                <Switch
+                  checked={offlineSettings.autoUpload}
+                  onCheckedChange={(checked) => updateOfflineSetting("autoUpload", checked)}
+                  aria-label="Auto-upload changes"
+                />
+              </div>
+
+              <div className="rounded-[4px] border border-border p-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-[13px] font-medium">Queued changes</p>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => void uploadNow()}
+                    disabled={busy !== null || pendingCount === 0 || !online}
+                  >
+                    {busy === "offline-upload" ? "Uploading…" : "Upload now"}
+                  </Button>
+                </div>
+                <p className="mt-1 text-[12px] text-muted-foreground">
+                  {pendingCount
+                    ? `${pendingCount} change${pendingCount === 1 ? "" : "s"} saved on this device.`
+                    : "Nothing waiting to upload."}
+                </p>
+              </div>
+            </CardContent>
+          </Card>
+
+          <div className="space-y-4">
+            <Card>
+              <CardHeader>
+                <CardTitle className="text-[14px]">Available offline</CardTitle>
+              </CardHeader>
+              <CardContent className="space-y-1.5 text-[12px] text-muted-foreground">
+                <p>· Pages you opened or downloaded, including projects and task lists.</p>
+                <p>· Moving task statuses, ticking checklists and writing task comments (queued).</p>
+                <p>· The boot clock, appearance settings and your passcode gate.</p>
+                <p>· Reading notifications, plans and project details already on this device.</p>
+              </CardContent>
+            </Card>
+            <Card>
+              <CardHeader>
+                <CardTitle className="text-[14px]">Needs a connection</CardTitle>
+              </CardHeader>
+              <CardContent className="space-y-1.5 text-[12px] text-muted-foreground">
+                <p>· Signing in, registering, verification and password reset.</p>
+                <p>· Payments, plan changes, refunds and billing actions.</p>
+                <p>· Live chat, presence, real-time collaboration and new messages.</p>
+                <p>· File uploads and downloads, AI replies, invitations and admin screens.</p>
+                <p>· Pages that were never opened or downloaded, and anything changed on another device.</p>
+              </CardContent>
+            </Card>
+            <Card className="border-destructive/30">
+              <CardHeader>
+                <CardTitle className="text-[14px]">Clear this device</CardTitle>
+              </CardHeader>
+              <CardContent className="space-y-3 text-[12px] text-muted-foreground">
+                <p>
+                  Removes offline pages, queued changes, and appearance or sidebar preferences stored in this browser.
+                  Your account, projects and server data are not touched.
+                </p>
+                <Button variant="outline" onClick={() => setWipeOpen(true)}>
+                  <Trash2 /> Clear local data
+                </Button>
+              </CardContent>
+            </Card>
+          </div>
         </div>
       </TabsContent>
 
@@ -674,6 +1135,26 @@ export function SettingsView({ user }: { user: SettingsUser }) {
           </Card>
         </div>
       </TabsContent>
+
+      <Dialog open={wipeOpen} onOpenChange={setWipeOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Clear this device&apos;s local data?</DialogTitle>
+            <DialogDescription>
+              Offline pages, queued changes and browser preferences for this app will be removed, then the page
+              reloads. Your account and all server data stay intact.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setWipeOpen(false)} disabled={busy === "wipe"}>
+              Cancel
+            </Button>
+            <Button variant="destructive" onClick={wipeDeviceData} loading={busy === "wipe"}>
+              Clear local data
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       <Dialog open={revokeOpen} onOpenChange={setRevokeOpen}>
         <DialogContent>

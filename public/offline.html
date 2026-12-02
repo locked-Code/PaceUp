@@ -1,0 +1,268 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#0033FF" />
+    <title>You are offline · PaceUp</title>
+    <style>
+      :root {
+        --bg: #f5f6fa;
+        --fg: #141a29;
+        --muted: #5b6478;
+        --card: #ffffff;
+        --border: rgba(20, 26, 41, 0.12);
+        --accent: #0033ff;
+        color-scheme: light;
+      }
+      :root.dark {
+        --bg: #080b14;
+        --fg: #e8ecf6;
+        --muted: #9aa4bb;
+        --card: #0d1220;
+        --border: rgba(232, 236, 246, 0.14);
+        color-scheme: dark;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        min-height: 100dvh;
+        background: var(--bg);
+        color: var(--fg);
+        font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+        -webkit-font-smoothing: antialiased;
+      }
+      main {
+        min-height: 100dvh;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        padding: 32px 24px;
+        text-align: center;
+        background: radial-gradient(circle at 50% 42%, color-mix(in srgb, var(--accent) 12%, transparent), transparent 58%);
+      }
+      .clock {
+        width: min(74vw, 320px);
+        height: auto;
+        display: block;
+      }
+      .face {
+        fill: var(--card);
+        stroke: var(--border);
+        stroke-width: 1.2;
+      }
+      .ring {
+        fill: none;
+        stroke: var(--accent);
+        stroke-opacity: 0.25;
+        stroke-width: 1;
+      }
+      .tick {
+        stroke: var(--fg);
+        stroke-opacity: 0.25;
+        stroke-width: 1;
+        stroke-linecap: round;
+      }
+      .tick.major {
+        stroke-opacity: 0.75;
+        stroke-width: 2.4;
+      }
+      .num {
+        fill: var(--fg);
+        font-size: 13px;
+        font-weight: 600;
+      }
+      .hand {
+        transform-box: view-box;
+        transform-origin: 50% 50%;
+      }
+      .hour {
+        stroke: var(--fg);
+        stroke-width: 5;
+        stroke-linecap: round;
+      }
+      .minute {
+        stroke: var(--fg);
+        stroke-width: 3.2;
+        stroke-linecap: round;
+      }
+      .second {
+        stroke: var(--accent);
+        stroke-width: 1.6;
+        stroke-linecap: round;
+      }
+      .cap {
+        fill: var(--accent);
+      }
+      .cap-inner {
+        fill: var(--card);
+      }
+      h1 {
+        margin: 30px 0 8px;
+        font-size: 20px;
+        letter-spacing: -0.02em;
+      }
+      p {
+        max-width: 330px;
+        margin: 0;
+        color: var(--muted);
+        font-size: 14px;
+        line-height: 1.65;
+      }
+      button {
+        min-height: 44px;
+        margin-top: 22px;
+        padding: 12px 24px;
+        border: 0;
+        border-radius: 6px;
+        background: var(--accent);
+        color: #ffffff;
+        font: inherit;
+        font-size: 14px;
+        font-weight: 600;
+        cursor: pointer;
+      }
+      button:active {
+        transform: scale(0.98);
+      }
+      button:focus-visible {
+        outline: 2px solid var(--accent);
+        outline-offset: 3px;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <svg class="clock" viewBox="0 0 220 220" role="img" aria-label="Local time">
+        <circle class="face" cx="110" cy="110" r="104" />
+        <circle class="ring" cx="110" cy="110" r="101" />
+        <g id="ticks"></g>
+        <g id="numbers"></g>
+        <g class="hand hour" id="hourHand">
+          <line x1="110" y1="110" x2="110" y2="66" />
+        </g>
+        <g class="hand minute" id="minuteHand">
+          <line x1="110" y1="110" x2="110" y2="44" />
+        </g>
+        <g class="hand second" id="secondHand">
+          <line x1="110" y1="122" x2="110" y2="34" />
+        </g>
+        <circle class="cap" cx="110" cy="110" r="4" />
+        <circle class="cap-inner" cx="110" cy="110" r="1.6" />
+      </svg>
+      <h1>You are offline</h1>
+      <p>PaceUp needs a connection to load your work. Reconnect, then tap below. Your saved work is safe on the server.</p>
+      <button type="button" id="refresh">Tap to refresh</button>
+    </main>
+    <script>
+      (function () {
+        var readCookie = function (name) {
+          var entry = document.cookie.split("; ").find(function (item) {
+            return item.indexOf(name + "=") === 0;
+          });
+          return entry ? decodeURIComponent(entry.slice(name.length + 1)) : "";
+        };
+
+        var accents = {
+          paceup: "#0033FF",
+          indigo: "#4F46E5",
+          violet: "#7C3AED",
+          purple: "#9333EA",
+          fuchsia: "#C026D3",
+          pink: "#DB2777",
+          rose: "#E11D48",
+          red: "#DC2626",
+          orange: "#EA580C",
+          amber: "#B45309",
+          yellow: "#A16207",
+          lime: "#4D7C0F",
+          green: "#16A34A",
+          emerald: "#059669",
+          teal: "#0D9488",
+          cyan: "#0E7490",
+          sky: "#0284C7",
+          slate: "#475569",
+          graphite: "#334155",
+          midnight: "#1E293B"
+        };
+
+        var theme = readCookie("paceup_theme");
+        var prefersDark = window.matchMedia("(prefers-color-scheme: dark)").matches;
+        var dark =
+          theme === "dark" ||
+          theme === "midnight" ||
+          theme === "black" ||
+          theme === "graphite" ||
+          ((theme === "system" || !theme) && prefersDark);
+
+        if (dark) document.documentElement.classList.add("dark");
+        document.documentElement.style.setProperty("--accent", accents[readCookie("paceup_accent")] || accents.paceup);
+
+        var NS = "http://www.w3.org/2000/svg";
+        var make = function (name, attrs) {
+          var node = document.createElementNS(NS, name);
+          Object.keys(attrs).forEach(function (key) {
+            node.setAttribute(key, attrs[key]);
+          });
+          return node;
+        };
+
+        var ticks = document.getElementById("ticks");
+        for (var i = 0; i < 60; i += 1) {
+          var major = i % 5 === 0;
+          var angle = ((i * 6 - 90) * Math.PI) / 180;
+          var inner = major ? 94 : 98;
+          ticks.appendChild(
+            make("line", {
+              x1: (110 + Math.cos(angle) * inner).toFixed(2),
+              y1: (110 + Math.sin(angle) * inner).toFixed(2),
+              x2: (110 + Math.cos(angle) * 103).toFixed(2),
+              y2: (110 + Math.sin(angle) * 103).toFixed(2),
+              class: major ? "tick major" : "tick"
+            })
+          );
+        }
+
+        var numbers = document.getElementById("numbers");
+        for (var number = 1; number <= 12; number += 1) {
+          var numberAngle = ((number * 30 - 90) * Math.PI) / 180;
+          var label = make("text", {
+            x: (110 + Math.cos(numberAngle) * 81).toFixed(2),
+            y: (110 + Math.sin(numberAngle) * 81).toFixed(2),
+            "text-anchor": "middle",
+            "dominant-baseline": "central",
+            class: "num"
+          });
+          label.textContent = String(number);
+          numbers.appendChild(label);
+        }
+
+        var hands = {
+          hour: document.getElementById("hourHand"),
+          minute: document.getElementById("minuteHand"),
+          second: document.getElementById("secondHand")
+        };
+
+        var tick = function () {
+          var now = new Date();
+          var seconds = now.getSeconds() + now.getMilliseconds() / 1000;
+          var minutes = now.getMinutes() + seconds / 60;
+          var hours = (now.getHours() % 12) + minutes / 60;
+          hands.hour.style.transform = "rotate(" + hours * 30 + "deg)";
+          hands.minute.style.transform = "rotate(" + minutes * 6 + "deg)";
+          hands.second.style.transform = "rotate(" + seconds * 6 + "deg)";
+        };
+
+        tick();
+        window.setInterval(tick, 100);
+        window.addEventListener("pageshow", tick);
+        document.getElementById("refresh").addEventListener("click", function () {
+          window.location.reload();
+        });
+      })();
+    </script>
+  </body>
+</html>

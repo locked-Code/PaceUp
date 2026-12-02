@@ -66,51 +66,94 @@ export default async function PublicPortfolioPage({ params }: { params: Promise<
     );
   }
 
-  const { owner, projects = [], recommendations = [] } = portfolio;
+  const { owner, team, organization, projects = [], recommendations = [], departures = [] } = portfolio;
+  const scopeLabel = portfolio.scope === "team" ? "Team portfolio" : portfolio.scope === "organization" ? "Organization portfolio" : "Portfolio";
 
   return (
     <main className="mx-auto max-w-4xl space-y-8 px-6 py-12">
       <header className="flex flex-col gap-4 sm:flex-row sm:items-start">
-        {owner && <UserAvatar name={owner.name} src={owner.avatarUrl} size={80} />}
+        {owner && portfolio.scope !== "team" && portfolio.scope !== "organization" && (
+          <UserAvatar name={owner.name} src={owner.avatarUrl} size={80} />
+        )}
         <div className="min-w-0 flex-1 space-y-2">
-          <p className="label-caps">Portfolio{portfolio.shareLabel ? ` · ${portfolio.shareLabel}` : ""}</p>
-          <h1 className="text-2xl font-semibold tracking-tight">{owner?.name}</h1>
-          <p className="text-[13px] text-muted-foreground">
-            {owner?.profession || "Member"}
-            {owner?.country ? ` · ${owner.country}` : ""}
+          <p className="label-caps">
+            {scopeLabel}
+            {portfolio.shareLabel ? ` · ${portfolio.shareLabel}` : ""}
           </p>
-          {owner?.bio && <p className="max-w-2xl whitespace-pre-line text-[13px]">{owner.bio}</p>}
-          {owner && owner.skills.length > 0 && (
-            <div className="flex flex-wrap gap-1">
-              {owner.skills.map((skill) => (
-                <Badge key={skill} variant="outline">
-                  {skill}
-                </Badge>
-              ))}
-            </div>
-          )}
-          {portfolio.contact && (
-            <div className="flex flex-wrap gap-3 pt-1 text-[12px]">
-              <a href={`mailto:${portfolio.contact.email}`} className="text-primary hover:underline">
-                {portfolio.contact.email}
-              </a>
-              {portfolio.contact.website && /^https?:\/\//i.test(portfolio.contact.website) && (
-                <a
-                  href={portfolio.contact.website}
-                  target="_blank"
-                  rel="noreferrer noopener"
-                  className="inline-flex items-center gap-1 text-primary hover:underline"
-                >
-                  Website <ExternalLink className="size-3" />
-                </a>
+          <h1 className="text-2xl font-semibold tracking-tight">
+            {team?.name ?? organization?.name ?? owner?.name}
+          </h1>
+          {team ? (
+            <>
+              <p className="text-[13px] text-muted-foreground">
+                {team.description || "A team on PaceUp"} · Working on {team.projectTitle} · Lead: {team.leadName}
+              </p>
+              <div className="flex flex-wrap gap-1">
+                {team.members.map((member, index) => (
+                  <Badge key={`${member.name}-${index}`} variant="outline">
+                    {member.name}
+                    {member.role === "Team lead" ? " · lead" : ""}
+                  </Badge>
+                ))}
+              </div>
+            </>
+          ) : organization ? (
+            <p className="text-[13px] text-muted-foreground">
+              {organization.name} · {organization.memberCount} active member{organization.memberCount === 1 ? "" : "s"}
+            </p>
+          ) : (
+            <>
+              <p className="text-[13px] text-muted-foreground">
+                {owner?.profession || "Member"}
+                {owner?.country ? ` · ${owner.country}` : ""}
+              </p>
+              {owner?.bio && <p className="max-w-2xl whitespace-pre-line text-[13px]">{owner.bio}</p>}
+              {owner && owner.skills.length > 0 && (
+                <div className="flex flex-wrap gap-1">
+                  {owner.skills.map((skill) => (
+                    <Badge key={skill} variant="outline">
+                      {skill}
+                    </Badge>
+                  ))}
+                </div>
               )}
-            </div>
+              {portfolio.contact && (
+                <div className="flex flex-wrap gap-3 pt-1 text-[12px]">
+                  <a href={`mailto:${portfolio.contact.email}`} className="text-primary hover:underline">
+                    {portfolio.contact.email}
+                  </a>
+                  {portfolio.contact.website && /^https?:\/\//i.test(portfolio.contact.website) && (
+                    <a
+                      href={portfolio.contact.website}
+                      target="_blank"
+                      rel="noreferrer noopener"
+                      className="inline-flex items-center gap-1 text-primary hover:underline"
+                    >
+                      Website <ExternalLink className="size-3" />
+                    </a>
+                  )}
+                </div>
+              )}
+            </>
           )}
         </div>
       </header>
 
+      {organization && organization.members.length > 0 && (
+        <section>
+          <h2 className="mb-3 text-[15px] font-semibold">Members</h2>
+          <div className="flex flex-wrap gap-1.5">
+            {organization.members.map((member, index) => (
+              <Badge key={`${member.name}-${index}`} variant="outline">
+                {member.name} · {member.role}
+              </Badge>
+            ))}
+          </div>
+        </section>
+      )}
+
       <section>
-        <h2 className="mb-3 text-[15px] font-semibold">Selected projects</h2>
+        <h2 className="mb-3 text-[15px] font-semibold">{team ? "Project" : "Selected projects"}</h2>
         {projects.length === 0 ? (
           <p className="text-[13px] text-muted-foreground">No projects are shared on this portfolio.</p>
         ) : (
@@ -152,6 +195,25 @@ export default async function PublicPortfolioPage({ params }: { params: Promise<
               </blockquote>
             ))}
           </div>
+        </section>
+      )}
+
+      {departures.length > 0 && (
+        <section>
+          <h2 className="mb-3 text-[15px] font-semibold">Access history</h2>
+          <ul className="space-y-2">
+            {departures.map((event, index) => (
+              <li key={index} className="rounded-lg border border-border bg-card px-4 py-3">
+                <p className="text-[12px] font-medium">
+                  {event.action === "suspend" ? "Suspended" : "Removed"} from {event.scopeName}
+                </p>
+                <p className="text-[10px] text-muted-foreground">
+                  {formatDate(event.createdAt, "MMM d, yyyy")} · {event.reasons.join(", ")}
+                </p>
+                <p className="mt-1 text-[11px]">{event.note}</p>
+              </li>
+            ))}
+          </ul>
         </section>
       )}
 

@@ -10,6 +10,7 @@ const COLUMNS = [
       { href: "/#features", label: "Features" },
       { href: "/#ai", label: "AI assistance" },
       { href: "/pricing", label: "Pricing" },
+      { href: "/about", label: "About" },
     ],
   },
   {
@@ -70,7 +71,7 @@ export function SiteFooter() {
         </div>
         <div className="mt-12 flex flex-col items-start justify-between gap-3 border-t border-border pt-6 text-xs text-muted-foreground sm:flex-row sm:items-center">
           <p>© {new Date().getFullYear()} PaceUp. All rights reserved.</p>
-          <p>Built as an international platform. Prices displayed in USD unless stated otherwise.</p>
+          <p>Built as an international platform. Prices are charged in USD; the currency selector converts them for display at live rates.</p>
         </div>
       </div>
     </footer>

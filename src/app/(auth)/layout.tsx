@@ -1,6 +1,11 @@
 import Link from "next/link";
+import type { Metadata } from "next";
 import { ArrowLeft, CheckCircle2, Gauge, ShieldCheck, Users } from "lucide-react";
 import { Logo } from "@/components/brand/logo";
+
+export const metadata: Metadata = {
+  robots: { index: false, follow: false },
+};
 
 const POINTS = [
   { icon: ShieldCheck, text: "Server-verified permissions and approvals" },
@@ -51,8 +56,8 @@ export default function AuthLayout({ children }: { children: React.ReactNode }) 
         <div className="relative flex items-center gap-3 rounded-lg border border-white/10 bg-white/[0.04] p-4 backdrop-blur">
           <img src="/brand/paceup-icon-192.png" alt="" width={40} height={40} className="rounded-[9px]" />
           <div>
-            <p className="text-[12px] font-medium">Free to start</p>
-            <p className="text-[11px] text-white/50">15 MB storage included · No card required</p>
+            <p className="text-[12px] font-medium">Free plan · 7-day trial</p>
+            <p className="text-[11px] text-white/50">2 projects · 20 MB storage · No card required</p>
           </div>
         </div>
       </div>
@@ -73,11 +78,17 @@ export default function AuthLayout({ children }: { children: React.ReactNode }) 
           <div className="w-full max-w-[400px]">{children}</div>
         </main>
         <div className="px-5 pb-5 text-center text-[11px] text-muted-foreground sm:px-8">
+          <Link href="/docs" className="font-medium text-primary hover:text-foreground">Documentation</Link>
+          <span className="px-1.5">·</span>
           <Link href="/legal/privacy" className="hover:text-foreground">Privacy</Link>
           <span className="px-1.5">·</span>
           <Link href="/legal/terms" className="hover:text-foreground">Terms</Link>
           <span className="px-1.5">·</span>
           <Link href="/legal/security" className="hover:text-foreground">Security</Link>
+          <span className="px-1.5">·</span>
+          <Link href="/legal/billing" className="hover:text-foreground">Billing</Link>
+          <span className="px-1.5">·</span>
+          <Link href="/legal/refunds" className="hover:text-foreground">Refunds</Link>
         </div>
       </div>
     </div>

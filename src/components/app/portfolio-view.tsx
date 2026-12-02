@@ -16,6 +16,7 @@ import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { EmptyState } from "@/components/ui/empty-state";
 import { RoleBadge } from "@/components/app/status-badges";
+import { TeamRecommendDialog } from "@/components/app/team-recommend-dialog";
 import {
   createPortfolioShareAction,
   respondPortfolioAccessRequestAction,
@@ -30,16 +31,24 @@ export function PortfolioView({ data, appUrl }: { data: PortfolioData; appUrl: s
   const [includeContact, setIncludeContact] = React.useState(true);
   const [expires, setExpires] = React.useState("0");
   const [hidden, setHidden] = React.useState<string[]>([]);
+  const [scopeValue, setScopeValue] = React.useState("user");
+  const [includeDepartures, setIncludeDepartures] = React.useState(false);
   const [busy, setBusy] = React.useState<string | null>(null);
   const [createdUrl, setCreatedUrl] = React.useState<string | null>(null);
   const [revokeId, setRevokeId] = React.useState<string | null>(null);
 
   async function create() {
     setBusy("create");
+    const option = data.scopeOptions.find((entry) =>
+      entry.scope === "user" ? scopeValue === "user" : `${entry.scope}:${entry.scopeId}` === scopeValue
+    );
     const result = await createPortfolioShareAction({
       label: label || "Portfolio link",
+      scope: option?.scope ?? "user",
+      scopeId: option?.scopeId ?? null,
       requiresAuth,
       includeContact,
+      includeDepartures,
       expiresInDays: Number(expires) || null,
       hiddenProjectIds: hidden,
     });
@@ -54,6 +63,8 @@ export function PortfolioView({ data, appUrl }: { data: PortfolioData; appUrl: s
       setCreateOpen(false);
       setLabel("");
       setHidden([]);
+      setScopeValue("user");
+      setIncludeDepartures(false);
       router.refresh();
     }
   }
@@ -155,6 +166,7 @@ export function PortfolioView({ data, appUrl }: { data: PortfolioData; appUrl: s
                   <li key={share.id} className="rounded-[4px] border border-border px-3 py-2">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="min-w-0 flex-1 truncate text-[12px] font-medium">{share.label}</span>
+                      <Badge variant="outline">{share.scopeLabel}</Badge>
                       {share.revokedAt ? (
                         <Badge variant="muted">Revoked</Badge>
                       ) : share.expiresAt && new Date(share.expiresAt).getTime() < Date.now() ? (
@@ -224,6 +236,58 @@ export function PortfolioView({ data, appUrl }: { data: PortfolioData; appUrl: s
         </Card>
       </div>
 
+      {data.departures.length > 0 && (
+        <Card>
+          <CardHeader>
+            <CardTitle className="text-[13px]">Access history</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <ul className="space-y-2">
+              {data.departures.map((event) => (
+                <li key={event.id} className="rounded-[4px] border border-border px-3 py-2">
+                  <p className="text-[12px] font-medium">
+                    {event.action === "suspend" ? "Suspended" : "Removed"} from {event.scopeName}
+                  </p>
+                  <p className="text-[10px] text-muted-foreground">
+                    {event.scope} · {formatDate(event.createdAt, "MMM d, yyyy")} · {event.reasons.join(", ")}
+                  </p>
+                  <p className="mt-1 text-[11px]">{event.note}</p>
+                </li>
+              ))}
+            </ul>
+            <p className="mt-2 text-[10px] text-muted-foreground">
+              These events are kept on your account. Share links include them only if you enable it.
+            </p>
+          </CardContent>
+        </Card>
+      )}
+
+      {data.teams.length > 0 && (
+        <Card>
+          <CardHeader>
+            <CardTitle className="text-[13px]">Your teams</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <ul className="space-y-2">
+              {data.teams.map((team) => (
+                <li key={team.id} className="flex flex-wrap items-center gap-2 rounded-[4px] border border-border px-3 py-2">
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-[12px] font-medium">{team.name}</p>
+                    <p className="text-[10px] text-muted-foreground">
+                      {team.projectTitle} · {team.memberCount} member{team.memberCount === 1 ? "" : "s"} · {team.role}
+                    </p>
+                  </div>
+                  <TeamRecommendDialog teamId={team.id} teamName={team.name} projects={data.projects.map((p) => ({ id: p.id, title: p.title }))} />
+                </li>
+              ))}
+            </ul>
+            <p className="mt-2 text-[10px] text-muted-foreground">
+              Team portfolios are a paid feature — pick a team when creating a share link to publish one.
+            </p>
+          </CardContent>
+        </Card>
+      )}
+
       <div>
         <h3 className="mb-2 text-[13px] font-semibold">Projects in your portfolio</h3>
         {data.projects.length === 0 ? (
@@ -264,6 +328,24 @@ export function PortfolioView({ data, appUrl }: { data: PortfolioData; appUrl: s
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-3">
+            <Field label="Publish as">
+              <Select value={scopeValue} onValueChange={setScopeValue}>
+                <SelectTrigger>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {data.scopeOptions.map((option) => {
+                    const value = option.scope === "user" ? "user" : `${option.scope}:${option.scopeId}`;
+                    return (
+                      <SelectItem key={value} value={value} disabled={option.locked}>
+                        {option.label}
+                        {option.locked ? " — upgrade required" : ""}
+                      </SelectItem>
+                    );
+                  })}
+                </SelectContent>
+              </Select>
+            </Field>
             <Field label="Label">
               <Input value={label} onChange={(e) => setLabel(e.target.value)} placeholder="Client review — Acme" maxLength={80} />
             </Field>
@@ -297,8 +379,19 @@ export function PortfolioView({ data, appUrl }: { data: PortfolioData; appUrl: s
                   <span className="block text-[10px] text-muted-foreground">Shows your email and website to viewers.</span>
                 </span>
               </label>
+              {scopeValue === "user" && (
+                <label className="flex items-start gap-2 text-[12px]">
+                  <input type="checkbox" checked={includeDepartures} onChange={(e) => setIncludeDepartures(e.target.checked)} className="mt-0.5 accent-[var(--primary)]" />
+                  <span>
+                    Show access history and reasons
+                    <span className="block text-[10px] text-muted-foreground">
+                      Includes suspensions and removals with the recorded reason. Off by default.
+                    </span>
+                  </span>
+                </label>
+              )}
             </div>
-            {data.projects.length > 0 && (
+            {scopeValue === "user" && data.projects.length > 0 && (
               <Field label="Hide projects (optional)">
                 <div className="grid max-h-40 gap-1 overflow-y-auto rounded-[4px] border border-border p-2">
                   {data.projects.map((project) => (

@@ -1,11 +1,14 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { ArrowRight, FileText, Lock, Scale } from "lucide-react";
+import { ArrowRight, CreditCard, FileText, Lock, RotateCcw, Scale } from "lucide-react";
+import { pageMetadata } from "@/lib/seo";
 
-export const metadata: Metadata = {
+export const metadata: Metadata = pageMetadata({
   title: "Legal",
-  description: "PaceUp privacy notice, terms of service and security overview.",
-};
+  description: "PaceUp privacy notice, terms of service, security overview, billing and refund policy.",
+  path: "/legal",
+  keywords: ["PaceUp privacy", "terms of service", "refund policy", "security"],
+});
 
 const DOCS = [
   {
@@ -24,7 +27,19 @@ const DOCS = [
     href: "/legal/security",
     icon: FileText,
     title: "Security",
-    body: "Authentication, authorization, payments, uploads, secrets management and honest limitations.",
+    body: "Authentication, authorization, passcode lock, payments, uploads, secrets management and honest limitations.",
+  },
+  {
+    href: "/legal/billing",
+    icon: CreditCard,
+    title: "Billing & checkout",
+    body: "Prices, payment fees, currencies, renewal, failed payments, grace periods and what you are charged.",
+  },
+  {
+    href: "/legal/refunds",
+    icon: RotateCcw,
+    title: "Refund policy",
+    body: "The 7-day unused-service window, what is returned, which fees are retained and how refunds are processed.",
   },
 ];
 
@@ -34,8 +49,8 @@ export default function LegalIndexPage() {
       <p className="label-caps">Legal</p>
       <h1 className="mt-2 text-4xl font-semibold tracking-tight">How PaceUp operates</h1>
       <p className="mt-3 max-w-2xl text-[14px] leading-relaxed text-muted-foreground">
-        Plain-language documents about privacy, terms and security. They describe the platform as built and are
-        updated as the product changes.
+        Plain-language documents about privacy, terms, security, billing and refunds. They describe the platform as
+        built and are updated as the product changes.
       </p>
       <div className="mt-8 grid gap-3 md:grid-cols-3">
         {DOCS.map((doc) => (

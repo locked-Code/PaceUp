@@ -1,6 +1,8 @@
 "use client";
 
 import * as React from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { ClipboardCopy, Sparkles, TriangleAlert } from "lucide-react";
 import { toast } from "sonner";
 import type { AiFeature } from "@/lib/ai";
@@ -15,8 +17,17 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Progress } from "@/components/ui/controls";
 import { Badge } from "@/components/ui/badge";
 import { runAiAction } from "@/server/actions/ai";
+import { UPGRADE_CTA, ctaForCode, notifyError } from "@/lib/notify-client";
 
 const GROUPS = ["Planning", "Delivery", "Communication", "Growth"] as const;
+
+const SUGGESTIONS = [
+  "Keep it short and skimmable",
+  "Focus on risks and blockers",
+  "Write for an executive audience",
+  "Use plain language, no jargon",
+  "Add next steps with owners",
+];
 
 export function AiStudioView({
   features,
@@ -39,6 +50,8 @@ export function AiStudioView({
   const [busy, setBusy] = React.useState(false);
   const [result, setResult] = React.useState<AiResult | null>(null);
   const [error, setError] = React.useState<string | null>(null);
+  const [errorCode, setErrorCode] = React.useState<string | undefined>();
+  const router = useRouter();
 
   const feature = features.find((f) => f.id === featureId) ?? features[0];
   const needsProject = feature?.context !== "freeform";
@@ -50,6 +63,7 @@ export function AiStudioView({
     if (!feature) return;
     setBusy(true);
     setError(null);
+    setErrorCode(undefined);
     const response = await runAiAction(feature.id, {
       projectId: needsProject ? projectId : undefined,
       prompt: prompt.trim() || undefined,
@@ -57,9 +71,17 @@ export function AiStudioView({
     setBusy(false);
     if (!response.ok) {
       setError(response.error);
+      setErrorCode(response.code);
+      if (ctaForCode(response.code)) {
+        notifyError("Draft not generated", { description: response.error, cta: UPGRADE_CTA });
+      } else {
+        toast.error(response.error);
+      }
       return;
     }
     setResult(response.data ?? null);
+    toast.success("Draft ready — review it before use.", { id: "ai-generated" });
+    router.refresh();
   }
 
   async function copy() {
@@ -184,6 +206,12 @@ export function AiStudioView({
               <Textarea
                 value={prompt}
                 onChange={(e) => setPrompt(e.target.value)}
+                onKeyDown={(event) => {
+                  if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
+                    event.preventDefault();
+                    if (!blocked) void generate();
+                  }
+                }}
                 rows={feature?.context === "freeform" ? 6 : 3}
                 maxLength={6000}
                 placeholder={
@@ -193,6 +221,24 @@ export function AiStudioView({
                 }
               />
             </Field>
+            <div className="flex flex-wrap gap-1.5" aria-label="Prompt suggestions">
+              {SUGGESTIONS.map((suggestion) => (
+                <button
+                  key={suggestion}
+                  type="button"
+                  onClick={() =>
+                    setPrompt((prev) => (prev.includes(suggestion) ? prev : `${prev ? `${prev.trim()} ` : ""}${suggestion}.`))
+                  }
+                  className="rounded-full border border-border px-2.5 py-1 text-[11px] text-muted-foreground transition-colors hover:border-primary/40 hover:bg-primary/5 hover:text-foreground"
+                >
+                  {suggestion}
+                </button>
+              ))}
+            </div>
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[10px] text-muted-foreground">{prompt.length}/6000 · Ctrl/⌘ + Enter to generate</span>
+              <span className="text-[11px] text-muted-foreground">This uses one AI request.</span>
+            </div>
             <div className="flex items-center gap-2">
               <Button
                 onClick={generate}
@@ -201,16 +247,50 @@ export function AiStudioView({
               >
                 <Sparkles /> Generate draft
               </Button>
-              <span className="text-[11px] text-muted-foreground">This uses one AI request.</span>
             </div>
-            {error && <p className="text-[12px] text-destructive">{error}</p>}
+            {error && (
+              <Alert variant="destructive">
+                <TriangleAlert />
+                <span className="flex-1">{error}</span>
+                {ctaForCode(errorCode) && (
+                  <Button size="sm" asChild className="ml-auto self-center">
+                    <Link href="/app/billing">View plans</Link>
+                  </Button>
+                )}
+              </Alert>
+            )}
           </CardContent>
         </Card>
+
+        {busy && (
+          <Card aria-busy="true" className="overflow-hidden">
+            <CardContent className="space-y-2 p-4">
+              <div className="flex items-center gap-2">
+                <span className="grid size-6 place-items-center rounded-full bg-primary/10 text-primary">
+                  <Sparkles className="size-3.5" />
+                </span>
+                <span className="shimmer-text text-[12px] font-medium">Drafting your draft…</span>
+              </div>
+              <div className="shimmer h-3 w-11/12 rounded bg-muted/60" />
+              <div className="shimmer h-3 w-full rounded bg-muted/60" />
+              <div className="shimmer h-3 w-4/5 rounded bg-muted/60" />
+              <div className="shimmer h-3 w-2/3 rounded bg-muted/60" />
+            </CardContent>
+          </Card>
+        )}
 
         {result && (
           <Card>
             <CardHeader className="flex-row items-center justify-between">
-              <CardTitle className="text-[13px]">Draft result</CardTitle>
+              <div className="flex items-center gap-2">
+                <span className="grid size-7 place-items-center rounded-full bg-primary/10 text-primary">
+                  <Sparkles className="size-4" />
+                </span>
+                <div>
+                  <CardTitle className="text-[13px]">PaceUp assistant</CardTitle>
+                  <p className="text-[10px] text-muted-foreground">Gemini draft · suggestion only</p>
+                </div>
+              </div>
               <div className="flex items-center gap-2">
                 <Badge variant="muted">
                   {result.inputTokens} in · {result.outputTokens} out · {formatMoney(result.costCents, "USD")}
@@ -221,7 +301,7 @@ export function AiStudioView({
               </div>
             </CardHeader>
             <CardContent>
-              <div className="whitespace-pre-wrap rounded-[4px] border border-border bg-muted/20 p-3 text-[13px] leading-6">
+              <div className="whitespace-pre-wrap rounded-lg border border-primary/20 bg-primary/[0.04] p-3 text-[13px] leading-6">
                 {result.text}
               </div>
               <p className="mt-2 text-[11px] text-muted-foreground">

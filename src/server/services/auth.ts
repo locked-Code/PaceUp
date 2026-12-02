@@ -1,17 +1,22 @@
 import { getStore } from "@/lib/db";
-import type { PhoneOtp, User, VerificationToken } from "@/lib/types";
+import type { User, VerificationToken } from "@/lib/types";
 import { hashPassword, verifyPassword } from "@/lib/auth/password";
-import { hashToken, numericCode, randomToken, safeEqual } from "@/lib/auth/tokens";
+import { hashToken, randomToken } from "@/lib/auth/tokens";
 import { nowIso } from "@/lib/utils";
-import { sendPasswordResetEmail, sendSms, sendVerificationEmail } from "@/lib/mail";
+import { sendPasswordResetEmail, sendVerificationEmail } from "@/lib/mail";
 import { notify } from "@/lib/notify";
 import { logAudit } from "@/server/access";
 import { AppError } from "@/lib/errors";
 import type { RegisterInput } from "@/lib/validators";
+import { policyAcceptanceRecord, startTrial } from "./trials";
+import { redeemTesterCode, validateTesterCode } from "./testers";
 
 const VERIFICATION_TTL_MS = 24 * 60 * 60 * 1000;
 const RESET_TTL_MS = 60 * 60 * 1000;
-const OTP_TTL_MS = 10 * 60 * 1000;
+
+function makeReferralCode(): string {
+  return `PU${Math.random().toString(36).slice(2, 8).toUpperCase()}`;
+}
 
 function defaultUserFields(email: string): Pick<User, "email" | "emailNormalized"> {
   const normalized = email.trim().toLowerCase();
@@ -36,9 +41,10 @@ interface CreatedAccount {
   user: User;
   devOtpCode?: string;
   devVerificationToken?: string;
+  trialStarted?: boolean;
 }
 
-export async function createAccount(input: RegisterInput, ip: string): Promise<CreatedAccount> {
+export async function createAccount(input: RegisterInput, ip: string, deviceId: string): Promise<CreatedAccount> {
   const existing = await findUserByEmail(input.email);
   if (existing) {
     throw new AppError("An account with this email already exists. Try signing in instead.", {
@@ -46,9 +52,12 @@ export async function createAccount(input: RegisterInput, ip: string): Promise<C
       status: 409,
     });
   }
+  const testerCode = input.testerCode?.trim();
+  if (testerCode) await validateTesterCode(testerCode);
 
   const now = nowIso();
   const id = crypto.randomUUID();
+  const referralCode = makeReferralCode();
   const user: User = {
     id,
     ...defaultUserFields(input.email),
@@ -57,6 +66,14 @@ export async function createAccount(input: RegisterInput, ip: string): Promise<C
     phone: input.phone?.trim() || null,
     phoneVerified: false,
     emailVerified: false,
+    passcodeHash: null,
+    passcodeSetAt: null,
+    signupDeviceId: deviceId,
+    referralCode,
+    referredBy: null,
+    referralDaysEarned: 0,
+    referralDaysAvailable: 0,
+    policyAcceptances: policyAcceptanceRecord(),
     country: input.country ? input.country.toUpperCase() : null,
     timezone: input.timezone || "UTC",
     profession: input.profession?.trim() || null,
@@ -89,14 +106,27 @@ export async function createAccount(input: RegisterInput, ip: string): Promise<C
   await getStore().collection<User>("users").insert(user);
 
   const { devVerificationToken } = await issueEmailVerification(user);
-  const devOtpCode = await issuePhoneOtp(user);
+  let tester = null;
+  if (testerCode) {
+    tester = await redeemTesterCode(testerCode, user.id);
+    await getStore().collection<User>("users").update(user.id, {
+      tester: true,
+      testerInviteId: tester.id,
+      updatedAt: nowIso(),
+    });
+    user.tester = true;
+    user.testerInviteId = tester.id;
+  }
+  const trial = await startTrial(user, deviceId, { force: Boolean(tester) });
 
   await notify({
     userId: user.id,
     type: "system",
-    title: "Welcome to PaceUp",
-    body: "Verify your phone number, complete your profile and create your first project.",
-    href: "/app",
+    title: tester ? "Tester access started" : trial.started ? "Your 7-day trial has started" : "Welcome back to PaceUp",
+    body: trial.started
+      ? `Create up to 3 projects, invite your team and plan your first delivery. ${tester ? "Tester access lasts 7 days, then the workspace moves to the Free plan." : "After the 7-day trial you keep the Free plan with 2 projects and 20 MB of storage."}`
+      : "This device has already used its 7-day trial, so your account starts on the Free plan: 2 projects, 20 MB of storage and 20 AI assists per month. Upgrade anytime for more.",
+    href: trial.started ? "/onboarding" : "/app/billing",
   });
 
   await logAudit({
@@ -105,12 +135,13 @@ export async function createAccount(input: RegisterInput, ip: string): Promise<C
     targetType: "user",
     targetId: user.id,
     ip,
+    meta: { deviceId, trialStarted: trial.started },
   });
 
   return {
     user,
-    devOtpCode: process.env.NODE_ENV === "development" ? devOtpCode : undefined,
     devVerificationToken: process.env.NODE_ENV === "development" ? devVerificationToken : undefined,
+    trialStarted: trial.started,
   };
 }
 
@@ -156,54 +187,6 @@ export async function verifyEmailToken(token: string): Promise<User> {
   const now = nowIso();
   await tokens.update(record.id, { usedAt: now });
   return (await getStore().collection<User>("users").update(user.id, { emailVerified: true, updatedAt: now }))!;
-}
-
-export async function issuePhoneOtp(user: User): Promise<string> {
-  if (!user.phone) throw new AppError("Add a phone number to your profile first.", { status: 400 });
-  const db = getStore();
-  const otps = db.collection<PhoneOtp>("phone_otps");
-  const older = await otps.find({ where: { userId: user.id, usedAt: null } });
-  for (const old of older) await otps.update(old.id, { usedAt: nowIso() });
-
-  const code = numericCode(6);
-  const now = nowIso();
-  await otps.insert({
-    id: crypto.randomUUID(),
-    userId: user.id,
-    phone: user.phone,
-    codeHash: hashToken(code),
-    expiresAt: new Date(Date.now() + OTP_TTL_MS).toISOString(),
-    attempts: 0,
-    usedAt: null,
-    createdAt: now,
-    updatedAt: now,
-  });
-  await sendSms(user.phone, `Your PaceUp verification code is ${code}. It expires in 10 minutes.`, "otp");
-  return code;
-}
-
-export async function verifyPhoneCode(userId: string, code: string): Promise<User> {
-  const db = getStore();
-  const otps = db.collection<PhoneOtp>("phone_otps");
-  const rows = await otps.find({ where: { userId, usedAt: null }, orderBy: { field: "createdAt", direction: "desc" }, limit: 1 });
-  const record = rows[0];
-  if (!record) throw new AppError("Request a new verification code.", { status: 400 });
-  if (new Date(record.expiresAt).getTime() < Date.now()) {
-    throw new AppError("This code has expired. Request a new one.", { status: 400 });
-  }
-  if (record.attempts >= 5) {
-    throw new AppError("Too many incorrect attempts. Request a new code.", { status: 429 });
-  }
-  if (!safeEqual(hashToken(code.trim()), record.codeHash)) {
-    await otps.update(record.id, { attempts: record.attempts + 1 });
-    throw new AppError("That code is not correct.", { status: 400 });
-  }
-  const now = nowIso();
-  await otps.update(record.id, { usedAt: now });
-  const user = await db.collection<User>("users").update(record.userId, { phoneVerified: true, updatedAt: now });
-  if (!user) throw new AppError("Account not found.", { status: 404 });
-  await logAudit({ actor: { id: user.id, email: user.email }, action: "auth.phone_verified", targetType: "user", targetId: user.id });
-  return user;
 }
 
 export async function authenticate(email: string, password: string, ip: string): Promise<User> {

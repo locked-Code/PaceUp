@@ -1,13 +1,14 @@
 "use client";
 
 import * as React from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Plus, X } from "lucide-react";
+import { ImagePlus, Plus, Trash2, TriangleAlert, X } from "lucide-react";
 import { toast } from "sonner";
 import type { Project } from "@/lib/types";
 import { PROJECT_ACCENTS } from "@/lib/accents";
-import { HIERARCHY_PRESETS, PRIORITIES, PROJECT_CATEGORIES, PRIORITY_META } from "@/lib/constants";
-import { toDateInput } from "@/lib/utils";
+import { HIERARCHY_PRESETS, METHODOLOGIES, PRIORITIES, PROJECT_CATEGORIES, PRIORITY_META } from "@/lib/constants";
+import { formatDuration, toDateInput, toTimeInput } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Alert, Field } from "@/components/ui/alert";
@@ -16,6 +17,8 @@ import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/controls";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { createProjectAction, updateProjectAction } from "@/server/actions/projects";
+import { UPGRADE_CTA, ctaForCode, notifyError } from "@/lib/notify-client";
+import type { Methodology } from "@/lib/types";
 
 interface FormState {
   title: string;
@@ -26,10 +29,14 @@ interface FormState {
   visibility: "private" | "members" | "public";
   startDate: string;
   endDate: string;
+  startTime: string;
+  endTime: string;
   timezone: string;
   budget: string;
   currency: string;
   accentColor: string;
+  logoDataUrl: string | null;
+  methodology: Methodology;
   level1: string;
   level2: string;
   parallelPhases: boolean;
@@ -113,6 +120,76 @@ function ChipList({
   );
 }
 
+async function toLogoDataUrl(file: File): Promise<string> {
+  if (file.size > 8 * 1024 * 1024) throw new Error("Choose an image under 8 MB.");
+  const bitmap = await createImageBitmap(file);
+  const size = 256;
+  const canvas = document.createElement("canvas");
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) throw new Error("Your browser could not process the image.");
+  const side = Math.min(bitmap.width, bitmap.height);
+  const sx = (bitmap.width - side) / 2;
+  const sy = (bitmap.height - side) / 2;
+  ctx.drawImage(bitmap, sx, sy, side, side, 0, 0, size, size);
+  bitmap.close();
+  return canvas.toDataURL("image/png");
+}
+
+function LogoPicker({ value, onChange }: { value: string | null; onChange: (next: string | null) => void }) {
+  const inputRef = React.useRef<HTMLInputElement>(null);
+  const [error, setError] = React.useState<string | null>(null);
+  return (
+    <div className="space-y-2">
+      <Label>Project logo</Label>
+      <div className="flex items-center gap-3">
+        <div className="grid size-16 shrink-0 place-items-center overflow-hidden rounded-lg border border-border bg-muted/40">
+          {value ? (
+            <img src={value} alt="Project logo preview" width={64} height={64} className="size-full object-cover" />
+          ) : (
+            <ImagePlus className="size-5 text-muted-foreground" />
+          )}
+        </div>
+        <div className="space-y-1.5">
+          <div className="flex flex-wrap gap-2">
+            <Button type="button" variant="outline" size="sm" onClick={() => inputRef.current?.click()}>
+              {value ? "Replace logo" : "Upload logo"}
+            </Button>
+            {value && (
+              <Button type="button" variant="ghost" size="sm" onClick={() => onChange(null)}>
+                <Trash2 /> Remove
+              </Button>
+            )}
+          </div>
+          <p className="text-[11px] text-muted-foreground">
+            Square PNG or JPEG, cropped and resized to 256px in your browser. It appears in the project header, cards
+            and the center of the QR join code.
+          </p>
+          {error && <p className="text-xs text-destructive">{error}</p>}
+        </div>
+      </div>
+      <input
+        ref={inputRef}
+        type="file"
+        accept="image/png,image/jpeg,image/webp"
+        className="hidden"
+        onChange={async (event) => {
+          const file = event.target.files?.[0];
+          event.target.value = "";
+          if (!file) return;
+          setError(null);
+          try {
+            onChange(await toLogoDataUrl(file));
+          } catch (err) {
+            setError(err instanceof Error ? err.message : "Could not read that image.");
+          }
+        }}
+      />
+    </div>
+  );
+}
+
 export function ProjectForm({
   mode = "create",
   project,
@@ -125,6 +202,7 @@ export function ProjectForm({
   const router = useRouter();
   const [saving, setSaving] = React.useState(false);
   const [formError, setFormError] = React.useState<string | null>(null);
+  const [formCode, setFormCode] = React.useState<string | undefined>();
   const [fieldErrors, setFieldErrors] = React.useState<Record<string, string[]>>({});
 
   const today = new Date().toISOString().slice(0, 10);
@@ -139,10 +217,14 @@ export function ProjectForm({
     visibility: project?.visibility ?? "private",
     startDate: toDateInput(project?.startDate) || today,
     endDate: toDateInput(project?.endDate) || inNinety,
+    startTime: toTimeInput(project?.startDate) || "00:00",
+    endTime: toTimeInput(project?.endDate) || "23:59",
     timezone: project?.timezone ?? defaultTimezone,
     budget: project?.budgetCents ? String(project.budgetCents / 100) : "",
     currency: project?.currency ?? "USD",
     accentColor: project?.accentColor ?? PROJECT_ACCENTS[0],
+    logoDataUrl: project?.logoDataUrl ?? null,
+    methodology: project?.methodology ?? "hybrid",
     level1: project?.hierarchyLabels.level1 ?? "Phase",
     level2: project?.hierarchyLabels.level2 ?? "Batch",
     parallelPhases: project?.allowParallelPhases ?? false,
@@ -169,6 +251,7 @@ export function ProjectForm({
     event.preventDefault();
     setSaving(true);
     setFormError(null);
+    setFormCode(undefined);
     setFieldErrors({});
 
     const budgetValue = state.budget.trim() ? Number(state.budget) : null;
@@ -190,6 +273,8 @@ export function ProjectForm({
       stakeholders: state.stakeholders,
       startDate: state.startDate,
       endDate: state.endDate,
+      startTime: state.startTime,
+      endTime: state.endTime,
       category: state.category,
       priority: state.priority,
       visibility: state.visibility,
@@ -197,6 +282,8 @@ export function ProjectForm({
       budgetCents: budgetValue === null ? null : Math.round(budgetValue * 100),
       currency: state.currency.toUpperCase(),
       accentColor: state.accentColor,
+      logoDataUrl: state.logoDataUrl,
+      methodology: state.methodology,
       hierarchyLabels: { level1: state.level1, level2: state.level2 },
       allowParallelPhases: state.parallelPhases,
       allowParallelBatches: state.parallelBatches,
@@ -208,8 +295,13 @@ export function ProjectForm({
     setSaving(false);
     if (!result.ok) {
       setFormError(result.error);
+      setFormCode(result.code);
       setFieldErrors(result.fieldErrors ?? {});
-      toast.error(result.error);
+      if (ctaForCode(result.code)) {
+        notifyError("Couldn’t save the project", { description: result.error, cta: UPGRADE_CTA });
+      } else {
+        toast.error(result.error);
+      }
       return;
     }
     toast.success(result.message ?? (mode === "create" ? "Project created." : "Project updated."));
@@ -225,7 +317,17 @@ export function ProjectForm({
 
   return (
     <form onSubmit={submit} className="space-y-5" noValidate>
-      {formError && <Alert variant="destructive">{formError}</Alert>}
+      {formError && (
+        <Alert variant="destructive">
+          <TriangleAlert />
+          <span className="flex-1">{formError}</span>
+          {ctaForCode(formCode) && (
+            <Button size="sm" asChild className="ml-auto self-center">
+              <Link href="/app/billing">View plans</Link>
+            </Button>
+          )}
+        </Alert>
+      )}
 
       <Card>
         <CardHeader>
@@ -302,20 +404,89 @@ export function ProjectForm({
 
       <Card>
         <CardHeader>
+          <CardTitle>Identity & workflow</CardTitle>
+          <CardDescription>
+            The logo and accent brand this project across the header, console cards and QR join code. The
+            methodology sets the planning defaults — you can switch it later and PaceUp adapts the workflow.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-5">
+          <div className="grid gap-5 sm:grid-cols-2">
+            <LogoPicker value={state.logoDataUrl} onChange={(v) => set("logoDataUrl", v)} />
+            <div className="space-y-1.5">
+              <Label>Project accent</Label>
+              <div className="flex flex-wrap gap-1.5">
+                {PROJECT_ACCENTS.map((color) => (
+                  <button
+                    key={color}
+                    type="button"
+                    onClick={() => set("accentColor", color)}
+                    className={`size-7 rounded-[4px] border-2 ${state.accentColor === color ? "border-foreground" : "border-transparent"}`}
+                    style={{ backgroundColor: color }}
+                    aria-label={`Use ${color}`}
+                    aria-pressed={state.accentColor === color}
+                  />
+                ))}
+              </div>
+            </div>
+          </div>
+          <div>
+            <Label>Methodology</Label>
+            <div className="mt-1.5 grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
+              {METHODOLOGIES.map((method) => {
+                const active = state.methodology === method.id;
+                return (
+                  <button
+                    key={method.id}
+                    type="button"
+                    onClick={() => set("methodology", method.id)}
+                    className={`rounded-lg border p-3 text-left transition-colors ${
+                      active ? "border-primary bg-primary/[0.06] ring-1 ring-primary/30" : "border-border hover:border-primary/40"
+                    }`}
+                    aria-pressed={active}
+                  >
+                    <span className="block text-[13px] font-semibold">{method.name}</span>
+                    <span className="mt-0.5 block text-[11px] leading-4 text-muted-foreground">{method.tagline}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
           <CardTitle>Schedule & budget</CardTitle>
           <CardDescription>
             Dates are enforced: phases must stay inside the project window, batches inside phases, tasks inside batches.
           </CardDescription>
         </CardHeader>
         <CardContent className="grid gap-4 sm:grid-cols-2">
-          <Field label="Start date" required error={err("startDate")}>
-            <Input type="date" value={state.startDate} onChange={(e) => set("startDate", e.target.value)} />
+          <Field label="Starts" required error={err("startDate") || err("startTime")}>
+            <div className="flex gap-1.5">
+              <Input type="date" value={state.startDate} onChange={(e) => set("startDate", e.target.value)} />
+              <Input type="time" value={state.startTime} onChange={(e) => set("startTime", e.target.value)} className="w-28" />
+            </div>
           </Field>
-          <Field label="End date" required error={err("endDate")}>
-            <Input type="date" value={state.endDate} onChange={(e) => set("endDate", e.target.value)} />
+          <Field label="Ends" required error={err("endDate") || err("endTime")}>
+            <div className="flex gap-1.5">
+              <Input type="date" value={state.endDate} min={state.startDate} onChange={(e) => set("endDate", e.target.value)} />
+              <Input type="time" value={state.endTime} onChange={(e) => set("endTime", e.target.value)} className="w-28" />
+            </div>
           </Field>
-          <Field label="Budget" hint="Optional. Stored in cents; used for reporting only." error={err("budgetCents")}>
-            <div className="flex gap-2">
+          <p className="sm:col-span-2 text-[11px] text-muted-foreground">
+            Project duration:{" "}
+            <span className="font-medium text-foreground">
+              {new Date(`${state.endDate}T${state.endTime}:00`).getTime() - new Date(`${state.startDate}T${state.startTime}:00`).getTime() > 0
+                ? formatDuration(
+                    new Date(`${state.endDate}T${state.endTime}:00`).getTime() -
+                      new Date(`${state.startDate}T${state.startTime}:00`).getTime()
+                  )
+                : "set an end after the start"}
+            </span>
+          </p>
+          <Field label="Budget" hint="Optional. Stored in cents; used for reporting only." error={err("budgetCents")}>            <div className="flex gap-2">
               <Input
                 type="number"
                 min={0}

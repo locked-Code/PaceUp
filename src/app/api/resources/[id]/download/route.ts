@@ -3,6 +3,8 @@ import { getCurrentUser } from "@/lib/auth/session";
 import { getStore } from "@/lib/db";
 import { getMembership, getProject } from "@/server/access";
 import { readLocalFile } from "@/server/services/storage";
+import { r2DownloadUrl } from "@/server/services/r2";
+import { logAppEvent } from "@/server/services/app-log";
 import type { Resource } from "@/lib/types";
 
 export async function GET(
@@ -30,6 +32,17 @@ export async function GET(
     return NextResponse.json({ error: "You do not have access to this file." }, { status: 403 });
   }
 
+  await logAppEvent({
+    userId: user.id,
+    userEmail: user.email,
+    category: "download",
+    action: "file.download",
+    status: "started",
+    summary: `Downloaded “${resource.title ?? resource.fileName ?? "file"}”.`,
+    path: resource.projectId ? `/app/projects/${resource.projectId}` : "/app/storage",
+    meta: { resourceId: resource.id, projectId: resource.projectId ?? null, provider: resource.provider },
+  });
+
   if (resource.provider === "local") {
     if (!resource.publicId) return NextResponse.json({ error: "File content is missing." }, { status: 410 });
     try {
@@ -44,6 +57,23 @@ export async function GET(
     } catch {
       return NextResponse.json({ error: "File content is missing or was removed." }, { status: 410 });
     }
+  }
+
+  if (resource.provider === "r2" && resource.publicId) {
+    try {
+      const url = await r2DownloadUrl(resource.publicId);
+      return NextResponse.redirect(url, { headers: { "Cache-Control": "private, no-store" } });
+    } catch {
+      return NextResponse.json({ error: "File content is missing or was removed." }, { status: 410 });
+    }
+  }
+
+  // Records created before Firebase Storage was retired.
+  if ((resource.provider as string) === "firebase" && resource.publicId) {
+    return NextResponse.json(
+      { error: "This file was stored on the retired Firebase Storage backend and is no longer available." },
+      { status: 410 }
+    );
   }
 
   return NextResponse.redirect(resource.url);

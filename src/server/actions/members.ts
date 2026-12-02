@@ -80,6 +80,8 @@ export async function updateMemberAction(
       action: data.action,
       role: data.role as ProjectRole | undefined,
       reason: data.reason,
+      reasons: data.reasons,
+      note: data.note,
     });
     touch(projectId);
     return ok({ member }, "Member updated.");

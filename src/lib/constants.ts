@@ -14,6 +14,8 @@ export const BRAND_BLUE_HSL = "228 100% 50%";
 export const SUPPORT_EMAIL = "support@paceup.app";
 export const SESSION_COOKIE = "paceup_session";
 export const SESSION_DAYS = 7;
+export const PASSCODE_TICKET_COOKIE = "paceup_pct";
+export const PASSCODE_TICKET_MINUTES = 15;
 
 export const PROJECT_STATUSES: ProjectStatus[] = [
   "draft",
@@ -88,6 +90,67 @@ export const PROJECT_ROLE_META: Record<ProjectRole, { label: string; description
   viewer: { label: "Viewer", description: "Read-only access" },
 };
 
+export const METHODOLOGIES = [
+  {
+    id: "waterfall",
+    name: "Waterfall",
+    tagline: "Sequential phases with approval gates",
+    description: "Finish each phase before the next begins. Dates and sign-off gates drive the plan.",
+    effects:
+      "Keeps Phase → Batch naming. Parallel phases and batches are off, so the plan is expected to move in order and every deadline rolls up from the tasks.",
+    mode: "sequential",
+  },
+  {
+    id: "spiral",
+    name: "Spiral",
+    tagline: "Iterative loops with risk reviews",
+    description: "Repeat discovery, build and risk review in cycles, raising ambition each loop.",
+    effects:
+      "Renames the levels to Cycle → Spiral. Parallel phases and batches are off: each cycle is planned and reviewed before the next begins.",
+    mode: "iterative",
+  },
+  {
+    id: "agile",
+    name: "Agile / Scrum",
+    tagline: "Short sprints, review and adapt",
+    description: "Plan in sprints, review at the end of each cycle, and reprioritise the backlog.",
+    effects:
+      "Renames the levels to Sprint → Story. Sprints may run in parallel; stories inside a sprint stay sequential.",
+    mode: "iterative",
+  },
+  {
+    id: "kanban",
+    name: "Kanban",
+    tagline: "Continuous flow with work-in-progress limits",
+    description: "Pull work through visible columns. Dates stay visible but flow matters more.",
+    effects:
+      "Renames the levels to Stage → Swimlane and allows both to run in parallel, matching a continuous-flow board.",
+    mode: "flow",
+  },
+  {
+    id: "hybrid",
+    name: "Hybrid",
+    tagline: "Phase gates plus iterative delivery",
+    description: "Use phases for governance and sprints for delivery work inside each phase.",
+    effects:
+      "Keeps your current level names and parallel rules unchanged. Choose this when the project already has its own structure.",
+    mode: "hybrid",
+  },
+] as const;
+
+export type MethodologyId = (typeof METHODOLOGIES)[number]["id"];
+
+export const THEME_MODES = [
+  { id: "light", label: "Light" },
+  { id: "dark", label: "Dark" },
+  { id: "midnight", label: "Midnight blue" },
+  { id: "black", label: "Black" },
+  { id: "graphite", label: "Graphite" },
+  { id: "system", label: "System" },
+] as const;
+
+export const TEAM_DEFAULT_COLORS = ["#0033FF", "#7C3AED", "#DB2777", "#059669", "#D97706", "#0891B2"];
+
 export const USER_ROLE_LABEL: Record<UserRole, string> = { user: "Member", admin: "Super admin" };
 
 export const PROJECT_VISIBILITIES: ProjectVisibility[] = ["private", "members", "public"];
@@ -121,3 +184,6 @@ export const STORAGE_WARNING_THRESHOLDS = [80, 90, 100];
 export const NOTIFICATION_PAGE_SIZE = 20;
 export const MESSAGES_PAGE_SIZE = 40;
 export const TASKS_PAGE_SIZE = 25;
+
+export const ADMIN_CONTENT_PAGES = ["landing", "about", "pricing", "faq", "footer"] as const;
+export type AdminContentPage = (typeof ADMIN_CONTENT_PAGES)[number];

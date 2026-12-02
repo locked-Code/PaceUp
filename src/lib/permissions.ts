@@ -1,4 +1,4 @@
-import type { MembershipStatus, ProjectRole } from "@/lib/types";
+import type { MembershipStatus, ProjectMember, ProjectRole } from "@/lib/types";
 
 export type Capability =
   | "project.view"
@@ -87,6 +87,26 @@ export function capabilitiesFor(role: ProjectRole, status: MembershipStatus = "a
 export function can(role: ProjectRole | null, status: MembershipStatus | null, capability: Capability): boolean {
   if (!role || status !== "active") return false;
   return (ROLE_CAPABILITIES[role] ?? []).includes(capability);
+}
+
+/** Base role capabilities plus any valid, time-bound assistant delegation. */
+export function capabilitiesForMember(
+  member: Pick<ProjectMember, "role" | "status" | "assistantForId" | "assistantCapabilities" | "assistantExpiresAt">
+): Set<Capability> {
+  const caps = capabilitiesFor(member.role, member.status);
+  if (!member.assistantForId || !member.assistantExpiresAt) return caps;
+  if (new Date(member.assistantExpiresAt).getTime() <= Date.now()) return caps;
+  for (const capability of member.assistantCapabilities ?? []) {
+    if (ALL.includes(capability as Capability)) caps.add(capability as Capability);
+  }
+  return caps;
+}
+
+export function canMember(
+  member: Pick<ProjectMember, "role" | "status" | "assistantForId" | "assistantCapabilities" | "assistantExpiresAt">,
+  capability: Capability
+): boolean {
+  return capabilitiesForMember(member).has(capability);
 }
 
 export function isManagerLike(role: ProjectRole | null): boolean {

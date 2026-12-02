@@ -7,7 +7,7 @@ import { toast } from "sonner";
 import type { Batch, Phase, Task } from "@/lib/types";
 import type { ProjectBundle } from "@/server/services/projects";
 import { PRIORITIES, PRIORITY_META } from "@/lib/constants";
-import { toDateInput } from "@/lib/utils";
+import { formatDuration, toDateInput, toTimeInput } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Field } from "@/components/ui/alert";
 import { Input, Textarea } from "@/components/ui/input";
@@ -65,11 +65,14 @@ export function TaskForm({
   const [dueDate, setDueDate] = React.useState(
     toDateInput(initial?.dueDate) || new Date(Date.now() + 7 * 86_400_000).toISOString().slice(0, 10)
   );
+  const [startTime, setStartTime] = React.useState(toTimeInput(initial?.startDate) || "09:00");
+  const [dueTime, setDueTime] = React.useState(toTimeInput(initial?.dueDate) || "17:00");
   const [estimate, setEstimate] = React.useState(initial?.estimateHours ? String(initial.estimateHours) : "");
   const [assigneeIds, setAssigneeIds] = React.useState<string[]>(initial?.assigneeIds ?? []);
   const [dependencies, setDependencies] = React.useState<string[]>(initial?.dependencies ?? []);
   const [criteria, setCriteria] = React.useState<string[]>(initial?.acceptanceCriteria ?? []);
   const [criteriaDraft, setCriteriaDraft] = React.useState("");
+  const [parallel, setParallel] = React.useState(Boolean(initial?.parallel));
   const [checklist, setChecklist] = React.useState<ChecklistDraft[]>(
     (initial?.checklist ?? []).map((c) => ({ id: c.id, text: c.text, done: c.done }))
   );
@@ -104,11 +107,14 @@ export function TaskForm({
       priority,
       startDate,
       dueDate,
+      startTime,
+      dueTime,
       estimateHours: estimate.trim() ? Number(estimate) : null,
       dependencies,
       assigneeIds,
       checklist,
       attachmentIds: initial?.attachmentIds ?? [],
+      parallel,
     };
 
     const result = initial
@@ -176,11 +182,17 @@ export function TaskForm({
             </SelectContent>
           </Select>
         </Field>
-        <Field label="Start date" required error={err("startDate")}>
-          <Input type="date" value={startDate} min={toDateInput(selectedBatch?.startDate)} max={toDateInput(selectedBatch?.endDate)} onChange={(e) => setStartDate(e.target.value)} />
+        <Field label="Starts" required error={err("startDate") || err("startTime")}>
+          <div className="flex gap-1.5">
+            <Input type="date" value={startDate} min={toDateInput(selectedBatch?.startDate)} max={toDateInput(selectedBatch?.endDate)} onChange={(e) => setStartDate(e.target.value)} />
+            <Input type="time" value={startTime} onChange={(e) => setStartTime(e.target.value)} className="w-28" />
+          </div>
         </Field>
-        <Field label="Due date" required error={err("dueDate")}>
-          <Input type="date" value={dueDate} min={toDateInput(selectedBatch?.startDate)} max={toDateInput(selectedBatch?.endDate)} onChange={(e) => setDueDate(e.target.value)} />
+        <Field label="Due" required error={err("dueDate") || err("dueTime")}>
+          <div className="flex gap-1.5">
+            <Input type="date" value={dueDate} min={startDate || toDateInput(selectedBatch?.startDate)} max={toDateInput(selectedBatch?.endDate)} onChange={(e) => setDueDate(e.target.value)} />
+            <Input type="time" value={dueTime} onChange={(e) => setDueTime(e.target.value)} className="w-28" />
+          </div>
         </Field>
         <Field label="Priority" error={err("priority")}>
           <Select value={priority} onValueChange={(v) => setPriority(v as Task["priority"])}>
@@ -199,6 +211,31 @@ export function TaskForm({
         <Field label="Estimate (hours)" error={err("estimateHours")}>
           <Input type="number" min={0} step="0.5" value={estimate} onChange={(e) => setEstimate(e.target.value)} placeholder="Optional" />
         </Field>
+      </div>
+
+      <div className="space-y-1.5">
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-[4px] border border-border bg-muted/40 px-2.5 py-2 text-[11px]">
+          <span className="text-muted-foreground">
+            {selectedBatch
+              ? `${project.hierarchyLabels.level2} window: ${toDateInput(selectedBatch.startDate)} ${toTimeInput(selectedBatch.startDate)} → ${toDateInput(selectedBatch.endDate)} ${toTimeInput(selectedBatch.endDate)}`
+              : "Choose a batch to see its window."}
+          </span>
+          <span className="font-medium">
+            Duration:{" "}
+            {new Date(`${dueDate}T${dueTime}:00`).getTime() - new Date(`${startDate}T${startTime}:00`).getTime() > 0
+              ? formatDuration(new Date(`${dueDate}T${dueTime}:00`).getTime() - new Date(`${startDate}T${startTime}:00`).getTime())
+              : "—"}
+          </span>
+        </div>
+        <label className="flex items-start gap-2 rounded-[4px] border border-border p-2.5 text-[12px]">
+          <Checkbox checked={parallel} onCheckedChange={(checked) => setParallel(Boolean(checked))} />
+          <span>
+            <span className="font-medium">Parallel task</span>
+            <span className="block text-[11px] text-muted-foreground">
+              Allow this task to overlap other work assigned to the same people without a clash warning.
+            </span>
+          </span>
+        </label>
       </div>
 
       <div className="space-y-1.5">

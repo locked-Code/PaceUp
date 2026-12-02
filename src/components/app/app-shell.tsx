@@ -8,19 +8,22 @@ import {
   Briefcase,
   CalendarDays,
   ChevronsLeft,
+  ClipboardList,
   ChevronsRight,
   CreditCard,
   FolderKanban,
   HardDrive,
   LayoutDashboard,
+  ListChecks,
   ListTodo,
   LogOut,
   Menu,
   MessageSquare,
-  Search,
+  ScrollText,
   Settings,
   Shield,
   Sparkles,
+  Star,
   UserRound,
 } from "lucide-react";
 import type { UserRole } from "@/lib/types";
@@ -28,8 +31,8 @@ import { logoutAction } from "@/server/actions/auth";
 import { cn } from "@/lib/utils";
 import { Logo } from "@/components/brand/logo";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { UserAvatar } from "@/components/ui/avatar";
+import { PresenceAvatar } from "@/components/app/presence-avatar";
+import { PresenceProvider } from "@/components/app/presence";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import {
   DropdownMenu,
@@ -40,7 +43,17 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { SiteThemeToggle } from "@/components/marketing/site-theme-toggle";
+import { CurrencySelect } from "@/components/currency/currency-select";
+import { NavClock } from "@/components/system/nav-clock";
+import { AssistantPanel } from "@/components/app/assistant-panel";
+import { QuickSearch } from "@/components/app/quick-search";
 import { LiveRefresh } from "@/components/app/live-refresh";
+import { OfflineSyncManager } from "@/components/app/offline-sync-manager";
+import { ActionLogger } from "@/components/app/action-logger";
+import { PasscodeGate } from "@/components/app/passcode-gate";
+import { ScopePasscodeGate } from "@/components/app/scope-passcode-gate";
+import { BookOpen, Building2 } from "lucide-react";
+import type { PasscodeScope } from "@/lib/types";
 
 export interface ShellUser {
   id: string;
@@ -49,11 +62,14 @@ export interface ShellUser {
   avatarUrl?: string | null;
   role: UserRole;
   planName?: string;
+  orgId?: string | null;
+  adminArea?: boolean;
 }
 
 const MAIN_NAV = [
-  { href: "/app", label: "Dashboard", icon: LayoutDashboard, exact: true },
+  { href: "/app", label: "Console", icon: LayoutDashboard, exact: true },
   { href: "/app/tasks", label: "My tasks", icon: ListTodo },
+  { href: "/app/todos", label: "My to-dos", icon: ListChecks },
   { href: "/app/projects", label: "Projects", icon: FolderKanban },
   { href: "/app/calendar", label: "Calendar", icon: CalendarDays },
   { href: "/app/messages", label: "Messages", icon: MessageSquare },
@@ -62,12 +78,16 @@ const MAIN_NAV = [
 const WORKSPACE_NAV = [
   { href: "/app/storage", label: "Files & storage", icon: HardDrive },
   { href: "/app/ai", label: "AI assistant", icon: Sparkles },
+  { href: "/app/questionnaires", label: "Questionnaires", icon: ClipboardList },
   { href: "/app/portfolio", label: "Portfolio", icon: Briefcase },
   { href: "/app/billing", label: "Billing", icon: CreditCard },
+  { href: "/app/logs", label: "Activity log", icon: ScrollText },
+  { href: "/docs", label: "Documentation", icon: BookOpen },
 ];
 
 const ACCOUNT_NAV = [
   { href: "/app/notifications", label: "Notifications", icon: Bell },
+  { href: "/app/feedback", label: "Feedback & surveys", icon: Star },
   { href: "/app/settings", label: "Settings", icon: Settings },
 ];
 
@@ -122,24 +142,35 @@ function NavSection({
 
 function NavList({
   pathname,
-  role,
+  orgId,
+  adminArea,
   collapsed,
   onNavigate,
 }: {
   pathname: string;
-  role: UserRole;
+  orgId?: string | null;
+  adminArea?: boolean;
   collapsed: boolean;
   onNavigate?: () => void;
 }) {
   return (
     <nav className="flex-1 space-y-0.5 overflow-y-auto p-2">
       <NavSection label="Workspace" items={MAIN_NAV} collapsed={collapsed} pathname={pathname} onNavigate={onNavigate} />
+      {orgId && (
+        <NavSection
+          label="Organization"
+          items={[{ href: "/app/organization", label: "Org console", icon: Building2 }]}
+          collapsed={collapsed}
+          pathname={pathname}
+          onNavigate={onNavigate}
+        />
+      )}
       <NavSection label="Insight & billing" items={WORKSPACE_NAV} collapsed={collapsed} pathname={pathname} onNavigate={onNavigate} />
       <NavSection label="Account" items={ACCOUNT_NAV} collapsed={collapsed} pathname={pathname} onNavigate={onNavigate} />
-      {role === "admin" && (
+      {adminArea && (
         <NavSection
           label="Administration"
-          items={[{ href: "/app/admin", label: "Super admin", icon: Shield }]}
+          items={[{ href: "/app/admin", label: "Dashboard", icon: Shield }]}
           collapsed={collapsed}
           pathname={pathname}
           onNavigate={onNavigate}
@@ -152,13 +183,51 @@ function NavList({
 export function AppShell({
   user,
   unread,
+  hasPasscode,
+  passcodeScopes,
+  passcodeRequired = true,
+  trialDaysLeft,
+  assistant,
+  testUnlock = false,
   children,
 }: {
   user: ShellUser;
   unread: number;
+  hasPasscode: boolean;
+  passcodeScopes?: PasscodeScope[];
+  passcodeRequired?: boolean;
+  trialDaysLeft: number;
+  assistant: { aiConfigured: boolean; aiEnabled: boolean; aiUsed: number; aiLimit: number };
+  testUnlock?: boolean;
   children: React.ReactNode;
 }) {
   const pathname = usePathname();
+  const scopes = passcodeScopes?.length ? passcodeScopes : (["app"] as PasscodeScope[]);
+  const sectionGate: {
+    scope: Exclude<PasscodeScope, "app">;
+    title: string;
+    description: string;
+  } | null = !hasPasscode
+    ? null
+    : pathname.startsWith("/app/billing") && (scopes.includes("billing") || scopes.includes("billingActions"))
+      ? {
+          scope: "billing",
+          title: "Enter your passcode",
+          description: "Billing is protected. Enter your 5-digit passcode to view plans, invoices and payment settings.",
+        }
+      : pathname.startsWith("/app/tasks") && scopes.includes("tasks")
+        ? {
+            scope: "tasks",
+            title: "Enter your passcode",
+            description: "Task lists are protected. Enter your 5-digit passcode to continue.",
+          }
+        : pathname.startsWith("/app/projects") && scopes.includes("projects")
+          ? {
+              scope: "projects",
+              title: "Enter your passcode",
+              description: "Project workspaces are protected. Enter your 5-digit passcode to continue.",
+            }
+          : null;
   const [collapsed, setCollapsed] = React.useState(false);
   const [mobileOpen, setMobileOpen] = React.useState(false);
 
@@ -185,9 +254,16 @@ export function AppShell({
   const sidebarWidth = collapsed ? 68 : 248;
 
   return (
-    <div className="min-h-dvh bg-background">
+    <PresenceProvider currentUserId={user.id}>
+      <div className="min-h-dvh bg-background">
       <React.Suspense fallback={null}>
-        <LiveRefresh />
+        <LiveRefresh currentUserId={user.id} />
+      </React.Suspense>
+      <React.Suspense fallback={null}>
+        <OfflineSyncManager />
+      </React.Suspense>
+      <React.Suspense fallback={null}>
+        <ActionLogger />
       </React.Suspense>
       <a
         href="#main"
@@ -204,7 +280,7 @@ export function AppShell({
         <div className={cn("flex h-14 items-center border-b border-border px-3", collapsed ? "justify-center" : "justify-between")}>
           <Logo showWordmark={!collapsed} href="/app" size={28} />
         </div>
-        <NavList pathname={pathname} role={user.role} collapsed={collapsed} />
+        <NavList pathname={pathname} orgId={user.orgId} adminArea={user.adminArea} collapsed={collapsed} />
         <div className="border-t border-border p-2">
           <button
             type="button"
@@ -238,30 +314,21 @@ export function AppShell({
               </div>
               <NavList
                 pathname={pathname}
-                role={user.role}
+                orgId={user.orgId}
+                adminArea={user.adminArea}
                 collapsed={false}
                 onNavigate={() => setMobileOpen(false)}
               />
             </SheetContent>
           </Sheet>
 
-          <form action="/app/search" className="hidden min-w-0 flex-1 sm:block sm:max-w-md">
-            <label htmlFor="global-search" className="sr-only">
-              Search projects and tasks
-            </label>
-            <div className="relative">
-              <Search className="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-              <Input
-                id="global-search"
-                name="q"
-                placeholder="Search projects, tasks, people…"
-                className="h-9 pl-8"
-                autoComplete="off"
-              />
-            </div>
-          </form>
+          <QuickSearch className="min-w-0 flex-1 sm:max-w-md" />
 
           <div className="ml-auto flex items-center gap-1">
+            <NavClock className="mr-1 hidden lg:inline-flex" />
+            <CurrencySelect className="hidden md:inline-flex" />
+            <CurrencySelect compact className="md:hidden" />
+            <AssistantPanel initialUnread={unread} {...assistant} />
             <Button variant="ghost" size="icon" asChild className="relative" aria-label="Notifications">
               <Link href="/app/notifications">
                 <Bell />
@@ -280,7 +347,7 @@ export function AppShell({
                   className="ml-1 rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring"
                   aria-label="Account menu"
                 >
-                  <UserAvatar name={user.name} src={user.avatarUrl} size={30} />
+                  <PresenceAvatar userId={user.id} name={user.name} src={user.avatarUrl} size={30} />
                 </button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end" className="w-60">
@@ -319,7 +386,43 @@ export function AppShell({
         </header>
 
         <main id="main" className="mx-auto w-full max-w-[1440px] flex-1 px-4 py-5 sm:px-6 sm:py-6 lg:py-8">
-          {children}
+          {testUnlock ? (
+            <div className="mb-5 flex flex-wrap items-center justify-between gap-2 rounded-[6px] border border-amber-500/40 bg-amber-500/10 px-3.5 py-2.5 text-[12px] text-amber-900 dark:text-amber-200">
+              <span className="font-medium">
+                Test mode · every premium feature and limit is unlocked (TEST_UNLOCK_ALL=true). No payment is recorded
+                and billing figures stay real. Turn this off before launch.
+              </span>
+              <Link href="/app/billing" className="font-semibold underline">
+                View plans
+              </Link>
+            </div>
+          ) : trialDaysLeft > 0 ? (
+            <div className="mb-5 flex flex-wrap items-center justify-between gap-2 rounded-[6px] border border-primary/20 bg-primary/5 px-3.5 py-2.5 text-[12px]">
+              <span className="font-medium text-foreground">
+                Free trial · {trialDaysLeft} {trialDaysLeft === 1 ? "day" : "days"} left · 3 project creations in total
+              </span>
+              <Link href="/app/billing" className="font-semibold text-primary hover:underline">
+                Choose a paid plan
+              </Link>
+            </div>
+          ) : user.planName === "Free" ? (
+            <div className="mb-5 flex flex-wrap items-center justify-between gap-2 rounded-[6px] border border-border bg-muted/40 px-3.5 py-2.5 text-[12px]">
+              <span className="font-medium text-foreground">Free plan · 2 projects · 20 MB storage</span>
+              <Link href="/app/billing" className="font-semibold text-primary hover:underline">
+                Upgrade anytime
+              </Link>
+            </div>
+          ) : null}
+          <PasscodeGate hasPasscode={hasPasscode} scopes={scopes} required={passcodeRequired}>
+            <ScopePasscodeGate
+              scope={sectionGate?.scope ?? "billing"}
+              title={sectionGate?.title ?? "Enter your passcode"}
+              description={sectionGate?.description ?? ""}
+              enabled={Boolean(sectionGate) && passcodeRequired}
+            >
+              {children}
+            </ScopePasscodeGate>
+          </PasscodeGate>
         </main>
 
         <footer className="border-t border-border px-4 py-3 text-[11px] text-muted-foreground sm:px-6">
@@ -341,6 +444,7 @@ export function AppShell({
           </div>
         </footer>
       </div>
-    </div>
+      </div>
+    </PresenceProvider>
   );
 }

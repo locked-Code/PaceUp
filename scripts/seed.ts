@@ -4,8 +4,9 @@
  * Optional bootstrap admin (local/dev only, never hardcoded):
  *   SEED_ADMIN_EMAIL=you@example.com SEED_ADMIN_PASSWORD='strong-secret' npm run db:seed
  *
- * Refuses to run in production. Creates no demo users, payments, or analytics —
- * every account in a real deployment must sign up through the app.
+ * Production: run with SEED_ALLOW_PRODUCTION=true when NODE_ENV=production.
+ * On the Firestore backend this seeds defaults only and never creates an
+ * account — register through the app, then use `npm run admin:grant`.
  */
 import { ensureDefaults } from "../src/lib/bootstrap";
 import { getStore } from "../src/lib/db";
@@ -13,9 +14,13 @@ import { hashPassword } from "../src/lib/auth/password";
 import { nowIso } from "../src/lib/utils";
 import type { Plan, PlatformSettings, StoragePackage, User } from "../src/lib/types";
 
+const productionBackend = process.env.PACEUP_BACKEND === "firestore";
+
 async function main() {
-  if (process.env.NODE_ENV === "production") {
-    throw new Error("db:seed refuses to run with NODE_ENV=production. Use the admin UI to change settings.");
+  if (process.env.NODE_ENV === "production" && process.env.SEED_ALLOW_PRODUCTION !== "true") {
+    throw new Error(
+      "db:seed refuses to run with NODE_ENV=production. Set SEED_ALLOW_PRODUCTION=true to seed platform defaults only."
+    );
   }
 
   await ensureDefaults();
@@ -29,6 +34,13 @@ async function main() {
   console.log("[seed] Platform defaults ready.");
   console.log(`[seed] Support email: ${settings?.supportEmail ?? "(missing)"}`);
   console.log(`[seed] Plans: ${plans} · Storage packages: ${packages}`);
+
+  if (productionBackend) {
+    console.log("[seed] Firestore backend — platform defaults only; no admin was created.");
+    console.log("[seed] Register through the app, then promote the account:");
+    console.log("[seed]   npm run admin:grant -- you@example.com");
+    return;
+  }
 
   const email = process.env.SEED_ADMIN_EMAIL?.trim();
   const password = process.env.SEED_ADMIN_PASSWORD;

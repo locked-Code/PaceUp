@@ -2,13 +2,26 @@
 
 import * as React from "react";
 import { useRouter } from "next/navigation";
+import { toast } from "sonner";
+
+interface LiveFrame {
+  type?: string;
+  data?: {
+    id?: string;
+    title?: string;
+    body?: string;
+    authorId?: string;
+    authorName?: string;
+    projectId?: string;
+  };
+}
 
 /**
  * Subscribes to the server-sent event stream scoped to the signed-in member's
- * channels and refreshes server-rendered data when something changes.
- * Events never carry privileged data — only ids and short summaries.
+ * channels, refreshes server-rendered data, and shows global pop-ups for new
+ * notifications and team messages. Events never carry privileged data.
  */
-export function LiveRefresh() {
+export function LiveRefresh({ currentUserId }: { currentUserId: string }) {
   const router = useRouter();
 
   React.useEffect(() => {
@@ -29,8 +42,25 @@ export function LiveRefresh() {
       source = new EventSource("/api/realtime/stream");
       source.onmessage = (message) => {
         try {
-          const event = JSON.parse(message.data) as { type?: string };
-          if (event.type) scheduleRefresh();
+          const frame = JSON.parse(message.data) as LiveFrame;
+          if (!frame.type) return;
+          scheduleRefresh();
+          if (frame.type === "notification" && frame.data?.title) {
+            toast(frame.data.title, {
+              id: frame.data.id ? `notification-${frame.data.id}` : undefined,
+              description: "New activity in your workspace",
+              action: { label: "View", onClick: () => router.push("/app/notifications") },
+            });
+          } else if (frame.type === "message" && frame.data?.authorId && frame.data.authorId !== currentUserId) {
+            toast(`${frame.data.authorName ?? "A teammate"} sent a message`, {
+              id: frame.data.id ? `message-${frame.data.id}` : undefined,
+              description: frame.data.body?.slice(0, 120),
+              action: {
+                label: "Open chat",
+                onClick: () => router.push(`/app/projects/${frame.data?.projectId}?tab=chat`),
+              },
+            });
+          }
         } catch {
           /* ignore malformed frames */
         }
@@ -49,7 +79,7 @@ export function LiveRefresh() {
       if (reconnect) clearTimeout(reconnect);
       if (refreshTimer) clearTimeout(refreshTimer);
     };
-  }, [router]);
+  }, [router, currentUserId]);
 
   return null;
 }

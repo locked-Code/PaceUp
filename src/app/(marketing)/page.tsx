@@ -1,4 +1,5 @@
 import Link from "next/link";
+import type { Metadata } from "next";
 import {
   ArrowRight,
   BarChart3,
@@ -25,12 +26,42 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/controls";
-import { Faq } from "@/components/marketing/faq";
+import { Faq, FAQS } from "@/components/marketing/faq";
 import { PricingCards } from "@/components/marketing/pricing-cards";
 import { ProductPreview } from "@/components/marketing/product-preview";
 import { getPublicPricing } from "@/server/site";
+import { getSitePageText } from "@/server/services/cms";
 import { getCurrentUser } from "@/lib/auth/session";
 import { cn } from "@/lib/utils";
+import { JsonLd } from "@/components/seo/json-ld";
+import { faqSchema, softwareApplicationSchema } from "@/lib/seo";
+
+export const metadata: Metadata = {
+  alternates: { canonical: "/" },
+  openGraph: {
+    title: "PaceUp — Plan Smart. Move Forward.",
+    description:
+      "International project management, task approvals, team chat, files and AI planning in one calm workspace.",
+    url: "/",
+    siteName: "PaceUp",
+    locale: "en_US",
+    type: "website",
+    images: [
+      {
+        url: "/opengraph-image",
+        width: 1200,
+        height: 630,
+        alt: "PaceUp — Plan Smart. Move Forward.",
+      },
+    ],
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: "PaceUp — Plan Smart. Move Forward.",
+    description: "Projects, tasks, approvals and collaboration for teams everywhere.",
+    images: ["/opengraph-image"],
+  },
+};
 
 const FEATURES = [
   {
@@ -56,7 +87,7 @@ const FEATURES = [
   {
     icon: CloudUpload,
     title: "Managed media, honest quotas",
-    body: "Signed Cloudinary uploads, server-verified file sizes and enforceable storage limits — with upgrades when you need them.",
+    body: "Secure cloud uploads, server-verified file sizes and enforceable quotas — Free includes 20 MB, Pro starts at 100 MB.",
   },
   {
     icon: BrainCircuit,
@@ -85,11 +116,23 @@ const PIPELINE = [
 ];
 
 export default async function LandingPage() {
-  const [{ plans, packages }, user] = await Promise.all([getPublicPricing(), getCurrentUser()]);
+  const [{ plans, packages }, user, content] = await Promise.all([
+    getPublicPricing(),
+    getCurrentUser(),
+    getSitePageText("landing"),
+  ]);
   const premium = plans.find((p) => p.isPremium);
+  const headline = content["Headline"] ?? "Plan smart.\nMove forward.";
+  const [headlineFirst, ...headlineRest] = headline.split("\n");
+  const headlineSecond = headlineRest.join(" ").trim();
+  const subheadline =
+    content["Subheadline"] ??
+    "PaceUp brings phases, batches, tasks, approvals, calendars and team conversation into one calm workspace — so every project moves at a steady, visible pace. For freelancers, teams and organizations in every time zone.";
+  const primaryCta = content["Primary call to action"] ?? "Start free";
 
   return (
     <>
+      <JsonLd data={[softwareApplicationSchema(plans), faqSchema(FAQS)]} />
       {/* Hero */}
       <section className="relative overflow-hidden border-b border-border">
         <div className="absolute inset-0 marketing-grid opacity-70" aria-hidden />
@@ -101,19 +144,21 @@ export default async function LandingPage() {
               Project management, without the noise
             </Badge>
             <h1 className="mt-5 max-w-[15ch] text-balance text-[42px] font-semibold leading-[1.04] tracking-[-0.035em] sm:text-[56px] lg:text-[64px]">
-              Plan smart.
-              <br />
-              <span className="text-gradient">Move forward.</span>
+              {headlineFirst}
+              {headlineSecond && (
+                <>
+                  <br />
+                  <span className="text-gradient">{headlineSecond}</span>
+                </>
+              )}
             </h1>
             <p className="mt-5 max-w-xl text-pretty text-[15px] leading-relaxed text-muted-foreground sm:text-base">
-              PaceUp brings phases, batches, tasks, approvals, calendars and team conversation into one
-              calm workspace — so every project moves at a steady, visible pace. For freelancers, teams and
-              organizations in every time zone.
+              {subheadline}
             </p>
             <div className="mt-7 flex flex-col gap-2.5 sm:flex-row">
               <Button asChild size="lg">
                 <Link href={user ? "/app" : "/register"}>
-                  {user ? "Open dashboard" : "Start free"} <ArrowRight />
+                  {user ? "Open console" : primaryCta} <ArrowRight />
                 </Link>
               </Button>
               <Button asChild size="lg" variant="outline">
@@ -122,7 +167,7 @@ export default async function LandingPage() {
             </div>
             <p className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[12px] text-muted-foreground">
               <span className="inline-flex items-center gap-1.5">
-                <Check className="size-3.5 text-primary" /> Free plan with 15 MB storage
+                <Check className="size-3.5 text-primary" /> Free plan · 2 projects · 20 MB storage
               </span>
               <span className="inline-flex items-center gap-1.5">
                 <Check className="size-3.5 text-primary" /> No credit card required
@@ -143,7 +188,7 @@ export default async function LandingPage() {
               { value: "3", label: "Levels: phase → batch → task" },
               { value: "6", label: "Project roles with server checks" },
               { value: "20", label: "Curated accent presets" },
-              { value: "15 MB", label: "Free media allowance" },
+              { value: "7 days", label: "Free trial duration" },
             ].map((item) => (
               <div key={item.label} className="px-4 py-5 first:pl-0 last:pr-0 md:px-6">
                 <p className="text-xl font-semibold tracking-tight">{item.value}</p>
@@ -665,7 +710,7 @@ export default async function LandingPage() {
               <div className="mt-6 flex flex-col justify-center gap-2 sm:flex-row">
                 <Button asChild size="lg" className="bg-white text-primary hover:bg-white/90">
                   <Link href={user ? "/app" : "/register"}>
-                    {user ? "Open dashboard" : "Create free account"} <ArrowRight />
+                    {user ? "Open console" : "Create free account"} <ArrowRight />
                   </Link>
                 </Button>
                 <Button
@@ -678,7 +723,7 @@ export default async function LandingPage() {
                 </Button>
               </div>
               <p className="mt-4 text-[11px] text-primary-foreground/60">
-                Free plan · 15 MB storage · Upgrade anytime
+                Free plan · 2 projects · 20 MB storage · No card required
               </p>
             </div>
           </div>

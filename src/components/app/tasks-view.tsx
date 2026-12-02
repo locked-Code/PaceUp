@@ -14,13 +14,14 @@ import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { Progress } from "@/components/ui/controls";
-import { UserAvatar } from "@/components/ui/avatar";
+import { PresenceAvatar } from "@/components/app/presence-avatar";
 import { EmptyState } from "@/components/ui/empty-state";
 import { PriorityBadge, TaskStatusBadge } from "@/components/app/status-badges";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { TaskForm } from "@/components/app/task-form";
 import { TaskDetailDialog } from "@/components/app/task-detail";
 import { setTaskStatusAction } from "@/server/actions/projects";
+import { enqueueChange } from "@/lib/offline-queue";
 import { cn } from "@/lib/utils";
 
 const BOARD_STATUSES: TaskStatus[] = [...TASK_STATUSES];
@@ -48,6 +49,10 @@ export function TasksView({
   const [editTask, setEditTask] = React.useState<Task | null>(null);
   const [dragging, setDragging] = React.useState<Task | null>(null);
   const [dropTarget, setDropTarget] = React.useState<TaskStatus | null>(null);
+  const [offlineStatuses, setOfflineStatuses] = React.useState<Record<string, TaskStatus>>({});
+  const displayTasks = tasks.map((task) =>
+    offlineStatuses[task.id] ? { ...task, status: offlineStatuses[task.id] } : task
+  );
 
   React.useEffect(() => {
     if (initialTaskId) setSelectedId(initialTaskId);
@@ -59,7 +64,7 @@ export function TasksView({
   const scopePhase = initialPhaseId ? phases.find((p) => p.id === initialPhaseId) : undefined;
   const scopeBatch = initialBatchId ? batches.find((b) => b.id === initialBatchId) : undefined;
 
-  const filtered = tasks.filter((task) => {
+  const filtered = displayTasks.filter((task) => {
     if (initialPhaseId && task.phaseId !== initialPhaseId) return false;
     if (initialBatchId && task.batchId !== initialBatchId) return false;
     if (statusFilter !== "all" && task.status !== statusFilter) return false;
@@ -70,7 +75,7 @@ export function TasksView({
     return true;
   });
 
-  const selectedTask = tasks.find((t) => t.id === selectedId) ?? null;
+  const selectedTask = displayTasks.find((t) => t.id === selectedId) ?? null;
 
   async function moveTask(task: Task, status: TaskStatus) {
     if (status === task.status) return;
@@ -87,8 +92,19 @@ export function TasksView({
       toast.error("Only leads, reviewers, managers or the owner can cancel a task.");
       return;
     }
+    if (!navigator.onLine) {
+      setOfflineStatuses((current) => ({ ...current, [task.id]: status }));
+      enqueueChange({ kind: "task.status", projectId: project.id, taskId: task.id, status });
+      toast.success(`“${task.title}” queued offline. It uploads when you reconnect.`);
+      return;
+    }
     const result = await setTaskStatusAction(project.id, task.id, { status });
     if (result.ok) {
+      setOfflineStatuses((current) => {
+        const next = { ...current };
+        delete next[task.id];
+        return next;
+      });
       toast.success(`“${task.title}” moved to ${TASK_STATUS_META[status].label.toLowerCase()}.`);
       router.refresh();
     } else {
@@ -105,7 +121,7 @@ export function TasksView({
   function onDrop(event: React.DragEvent, status: TaskStatus) {
     event.preventDefault();
     setDropTarget(null);
-    const task = dragging ?? tasks.find((t) => t.id === event.dataTransfer.getData("text/plain"));
+    const task = dragging ?? displayTasks.find((t) => t.id === event.dataTransfer.getData("text/plain"));
     setDragging(null);
     if (task) void moveTask(task, status);
   }
@@ -240,7 +256,7 @@ export function TasksView({
                         <div className="flex -space-x-1">
                           {task.assigneeIds.slice(0, 3).map((id) => {
                             const member = members.find((m) => m.userId === id)?.user;
-                            return member ? <UserAvatar key={id} name={member.name} src={member.avatarUrl} size={18} /> : null;
+                            return member ? <PresenceAvatar key={id} userId={id} name={member.name} src={member.avatarUrl} size={18} /> : null;
                           })}
                           {task.assigneeIds.length > 3 && (
                             <span className="flex size-[18px] items-center justify-center rounded-full border border-border bg-muted text-[8px] font-semibold">
@@ -293,7 +309,7 @@ export function TasksView({
                     <div className="flex -space-x-1.5">
                       {task.assigneeIds.slice(0, 4).map((id) => {
                         const member = members.find((m) => m.userId === id)?.user;
-                        return member ? <UserAvatar key={id} name={member.name} src={member.avatarUrl} size={22} /> : null;
+                        return member ? <PresenceAvatar key={id} userId={id} name={member.name} src={member.avatarUrl} size={22} /> : null;
                       })}
                     </div>
                   </TableCell>

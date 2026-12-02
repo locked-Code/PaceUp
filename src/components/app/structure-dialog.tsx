@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import type { Batch, Phase, Project, ProjectMember } from "@/lib/types";
 import { PRIORITIES, PRIORITY_META } from "@/lib/constants";
-import { toDateInput } from "@/lib/utils";
+import { formatDuration, toDateInput, toTimeInput } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { Field } from "@/components/ui/alert";
@@ -46,17 +46,23 @@ export function StructureDialog({
   const [formError, setFormError] = React.useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = React.useState<Record<string, string[]>>({});
 
-  const fallbackStart = toDateInput(parentPhase?.startDate ?? project.startDate);
-  const fallbackEnd = toDateInput(parentPhase?.endDate ?? project.endDate);
+  const windowSource = kind === "batch" ? (parentPhase ?? null) : project;
+  const windowStart = windowSource?.startDate ?? project.startDate;
+  const windowEnd = windowSource?.endDate ?? project.endDate;
+  const fallbackStart = toDateInput(windowStart);
+  const fallbackEnd = toDateInput(windowEnd);
 
   const [title, setTitle] = React.useState("");
   const [description, setDescription] = React.useState("");
   const [startDate, setStartDate] = React.useState(fallbackStart);
   const [endDate, setEndDate] = React.useState(fallbackEnd);
+  const [startTime, setStartTime] = React.useState(toTimeInput(windowStart));
+  const [endTime, setEndTime] = React.useState(toTimeInput(windowEnd));
   const [status, setStatus] = React.useState<"not_started" | "in_progress" | "completed" | "on_hold" | "cancelled">("not_started");
   const [priority, setPriority] = React.useState<"low" | "medium" | "high" | "critical">("medium");
   const [responsibleId, setResponsibleId] = React.useState<string>("");
   const [dependencies, setDependencies] = React.useState<string[]>([]);
+  const [parallel, setParallel] = React.useState(false);
 
   React.useEffect(() => {
     if (!open) return;
@@ -67,24 +73,32 @@ export function StructureDialog({
       setDescription(item.description ?? "");
       setStartDate(toDateInput(item.startDate));
       setEndDate(toDateInput(item.endDate));
+      setStartTime(toTimeInput(item.startDate));
+      setEndTime(toTimeInput(item.endDate));
       setStatus(item.status);
       setPriority(item.priority);
       setResponsibleId(item.responsibleId ?? "");
       setDependencies(item.dependencies ?? []);
+      setParallel(Boolean(item.parallel));
     } else {
       setTitle("");
       setDescription("");
       setStartDate(fallbackStart);
       setEndDate(fallbackEnd);
+      setStartTime(toTimeInput(windowStart));
+      setEndTime(toTimeInput(windowEnd));
       setStatus("not_started");
       setPriority("medium");
       setResponsibleId("");
       setDependencies([]);
+      setParallel(false);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, item?.id]);
 
   const label = kind === "phase" ? project.hierarchyLabels.level1 : project.hierarchyLabels.level2;
+  const durationMs =
+    new Date(`${endDate}T${endTime}:00`).getTime() - new Date(`${startDate}T${startTime}:00`).getTime();
 
   async function submit(event: React.FormEvent) {
     event.preventDefault();
@@ -97,6 +111,8 @@ export function StructureDialog({
       description: description || undefined,
       startDate,
       endDate,
+      startTime,
+      endTime,
       status,
       priority,
       responsibleId: responsibleId || null,
@@ -104,6 +120,7 @@ export function StructureDialog({
       resources: item?.resources ?? [],
       links: item?.links ?? [],
       phaseId: kind === "batch" ? parentPhase?.id : undefined,
+      parallel,
     };
 
     let result;
@@ -156,11 +173,29 @@ export function StructureDialog({
             <Textarea value={description} onChange={(e) => setDescription(e.target.value)} maxLength={2000} />
           </Field>
           <div className="grid grid-cols-2 gap-3">
-            <Field label="Start date" required error={err("startDate")}>
-              <Input type="date" value={startDate} onChange={(e) => setStartDate(e.target.value)} />
+            <Field label="Starts" required error={err("startDate") || err("startTime")}>
+              <div className="flex gap-1.5">
+                <Input
+                  type="date"
+                  value={startDate}
+                  min={fallbackStart}
+                  max={fallbackEnd}
+                  onChange={(e) => setStartDate(e.target.value)}
+                />
+                <Input type="time" value={startTime} onChange={(e) => setStartTime(e.target.value)} className="w-28" />
+              </div>
             </Field>
-            <Field label="End date" required error={err("endDate")}>
-              <Input type="date" value={endDate} onChange={(e) => setEndDate(e.target.value)} />
+            <Field label="Ends" required error={err("endDate") || err("endTime")}>
+              <div className="flex gap-1.5">
+                <Input
+                  type="date"
+                  value={endDate}
+                  min={startDate || fallbackStart}
+                  max={fallbackEnd}
+                  onChange={(e) => setEndDate(e.target.value)}
+                />
+                <Input type="time" value={endTime} onChange={(e) => setEndTime(e.target.value)} className="w-28" />
+              </div>
             </Field>
             <Field label="Status" error={err("status")}>
               <Select value={status} onValueChange={(v) => setStatus(v as typeof status)}>
@@ -191,6 +226,21 @@ export function StructureDialog({
               </Select>
             </Field>
           </div>
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-[4px] border border-border bg-muted/40 px-2.5 py-2 text-[11px]">
+            <span className="text-muted-foreground">
+              Window: {fallbackStart} {toTimeInput(windowStart)} → {fallbackEnd} {toTimeInput(windowEnd)}
+            </span>
+            <span className="font-medium">Duration: {durationMs > 0 ? formatDuration(durationMs) : "—"}</span>
+          </div>
+          <label className="flex items-start gap-2 rounded-[4px] border border-border p-2.5 text-[12px]">
+            <Checkbox checked={parallel} onCheckedChange={(checked) => setParallel(Boolean(checked))} />
+            <span>
+              <span className="font-medium">Can run in parallel</span>
+              <span className="block text-[11px] text-muted-foreground">
+                Allow this {label.toLowerCase()} to overlap its siblings instead of blocking the shared calendar.
+              </span>
+            </span>
+          </label>
           <Field label="Responsible" error={err("responsibleId")}>
             <Select value={responsibleId || "none"} onValueChange={(v) => setResponsibleId(v === "none" ? "" : v)}>
               <SelectTrigger>

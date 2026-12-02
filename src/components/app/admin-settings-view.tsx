@@ -12,10 +12,10 @@ import { Switch } from "@/components/ui/controls";
 import { updatePlatformSettingsAction } from "@/server/actions/admin";
 
 const COST_LABELS: Record<keyof CostAssumptions, string> = {
-  cloudinaryStoragePerGbCents: "Cloudinary storage (¢/GB)",
-  cloudinaryBandwidthPerGbCents: "Cloudinary bandwidth (¢/GB)",
-  cloudinaryTransformPer1kCents: "Cloudinary transforms (¢/1k)",
-  cloudinaryVideoPerMinCents: "Cloudinary video (¢/min)",
+  cloudinaryStoragePerGbCents: "Object storage (¢/GB)",
+  cloudinaryBandwidthPerGbCents: "Object storage delivery (¢/GB)",
+  cloudinaryTransformPer1kCents: "Image transforms (¢/1k)",
+  cloudinaryVideoPerMinCents: "Video processing (¢/min)",
   firestoreStoragePerGbCents: "Firestore storage (¢/GB)",
   firestoreReadPer100kCents: "Firestore reads (¢/100k)",
   firestoreWritePer100kCents: "Firestore writes (¢/100k)",
@@ -44,6 +44,13 @@ export function AdminSettingsView({ settings }: { settings: PlatformSettings }) 
     aiEnabled: settings.aiEnabled,
     maintenanceMode: settings.maintenanceMode,
     announcement: settings.announcement ?? "",
+    sponsorEnabled: settings.sponsorEnabled ?? true,
+    sponsorLabel: settings.sponsorLabel ?? "Sponsored",
+    sponsorTitle: settings.sponsorTitle ?? "",
+    sponsorBody: settings.sponsorBody ?? "",
+    sponsorHref: settings.sponsorHref ?? "",
+    sponsorImageUrl: settings.sponsorImageUrl ?? "",
+    trackingAllowlist: (settings.trackingAllowlist ?? []).join("\n"),
     costAssumptions: Object.fromEntries(
       (Object.keys(COST_LABELS) as (keyof CostAssumptions)[]).map((key) => [key, String(settings.costAssumptions[key])])
     ) as Record<keyof CostAssumptions, string>,
@@ -62,6 +69,16 @@ export function AdminSettingsView({ settings }: { settings: PlatformSettings }) 
       aiEnabled: form.aiEnabled,
       maintenanceMode: form.maintenanceMode,
       announcement: form.announcement.trim() || null,
+      sponsorEnabled: form.sponsorEnabled,
+      sponsorLabel: form.sponsorLabel,
+      sponsorTitle: form.sponsorTitle,
+      sponsorBody: form.sponsorBody,
+      sponsorHref: form.sponsorHref,
+      sponsorImageUrl: form.sponsorImageUrl.trim() || null,
+      trackingAllowlist: form.trackingAllowlist
+        .split("\n")
+        .map((host) => host.trim())
+        .filter(Boolean),
       costAssumptions: Object.fromEntries(
         (Object.keys(COST_LABELS) as (keyof CostAssumptions)[]).map((key) => [key, Number(form.costAssumptions[key])])
       ),
@@ -81,13 +98,13 @@ export function AdminSettingsView({ settings }: { settings: PlatformSettings }) 
         <Card>
           <CardHeader>
             <CardTitle>General</CardTitle>
-            <CardDescription>Support contact and the dashboard announcement banner.</CardDescription>
+            <CardDescription>Support contact and the console announcement banner.</CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
             <Field label="Support email">
               <Input value={form.supportEmail} onChange={(e) => setForm({ ...form, supportEmail: e.target.value })} />
             </Field>
-            <Field label="Announcement" hint="Shown to every signed-in member on the dashboard. Leave blank to hide.">
+            <Field label="Announcement" hint="Shown to every signed-in member in their console. Leave blank to hide.">
               <Textarea
                 value={form.announcement}
                 onChange={(e) => setForm({ ...form, announcement: e.target.value })}
@@ -154,6 +171,67 @@ export function AdminSettingsView({ settings }: { settings: PlatformSettings }) 
                 />
               </Field>
             </div>
+          </CardContent>
+        </Card>
+      </div>
+
+      <div className="grid gap-4 lg:grid-cols-2">
+        <Card>
+          <CardHeader>
+            <CardTitle>Sponsor card</CardTitle>
+            <CardDescription>
+              Shown only to Free-plan members in their console and on marketing pages. Pro, Premium, Max and Crown are
+              ad-free. Leave the title blank to hide the card even when enabled.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            <div className="flex items-center justify-between rounded-[4px] border border-border px-3 py-2.5">
+              <div>
+                <p className="text-[13px] font-medium">Sponsor card enabled</p>
+                <p className="text-[12px] text-muted-foreground">Paid plans never see this card.</p>
+              </div>
+              <Switch checked={form.sponsorEnabled} onCheckedChange={(checked) => setForm({ ...form, sponsorEnabled: checked })} />
+            </div>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <Field label="Label">
+                <Input value={form.sponsorLabel} onChange={(e) => setForm({ ...form, sponsorLabel: e.target.value })} maxLength={40} />
+              </Field>
+              <Field label="Link" hint="Internal path or https URL.">
+                <Input value={form.sponsorHref} onChange={(e) => setForm({ ...form, sponsorHref: e.target.value })} maxLength={500} />
+              </Field>
+            </div>
+            <Field label="Title">
+              <Input value={form.sponsorTitle} onChange={(e) => setForm({ ...form, sponsorTitle: e.target.value })} maxLength={120} />
+            </Field>
+            <Field label="Body">
+              <Textarea value={form.sponsorBody} onChange={(e) => setForm({ ...form, sponsorBody: e.target.value })} maxLength={500} />
+            </Field>
+            <Field label="Image URL" hint="Optional https image shown beside the text.">
+              <Input value={form.sponsorImageUrl} onChange={(e) => setForm({ ...form, sponsorImageUrl: e.target.value })} maxLength={500} />
+            </Field>
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader>
+            <CardTitle>Third-party tracking</CardTitle>
+            <CardDescription>
+              Allowlist of hostnames PaceUp may load analytics from. Nothing outside this list is loaded, and no script
+              is injected from this screen — add the provider&apos;s snippet through your deployment when a hostname is approved.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-3">
+            <Field label="Allowed hostnames" hint="One per line, e.g. plausible.io">
+              <Textarea
+                value={form.trackingAllowlist}
+                onChange={(e) => setForm({ ...form, trackingAllowlist: e.target.value })}
+                placeholder="plausible.io"
+                rows={8}
+              />
+            </Field>
+            <p className="text-[11px] text-muted-foreground">
+              {form.trackingAllowlist.split("\n").filter((line) => line.trim()).length} hostname(s) allowed.
+            </p>
           </CardContent>
         </Card>
       </div>

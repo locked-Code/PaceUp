@@ -5,34 +5,41 @@ import { redirect } from "next/navigation";
 import { getStore } from "@/lib/db";
 import { AppError, fail, ok, type ActionResult } from "@/lib/errors";
 import { checkRateLimit } from "@/lib/rate-limit";
+import { cookies } from "next/headers";
 import { hashToken } from "@/lib/auth/tokens";
+import { hashPassword, verifyPassword } from "@/lib/auth/password";
+import { passcodeTicketCookieOptions, signPasscodeTicket } from "@/lib/auth/jwt";
 import { clearSessionCookie, clientIp, getCurrentUser, requireUser, setSessionCookie } from "@/lib/auth/session";
 import { logAudit } from "@/server/access";
+import { getDeviceId } from "@/server/services/trials";
+import { logAppEvent } from "@/server/services/app-log";
 import {
   authenticate,
   changePassword,
   createAccount,
   issueEmailVerification,
-  issuePhoneOtp,
   requestPasswordReset,
   resetPasswordWithToken,
   verifyEmailToken,
-  verifyPhoneCode,
 } from "@/server/services/auth";
 import { parse, runAction } from "@/server/action-utils";
 import {
   appearanceSchema,
+  changeEmailSchema,
   changePasswordSchema,
   forgotPasswordSchema,
   loginSchema,
   onboardingSchema,
-  phoneSchema,
+  PASSCODE_SCOPES,
+  passcodeSchema,
+  passcodeScopesSchema,
+  passcodeVerifySchema,
   profileSchema,
   registerSchema,
   resetPasswordSchema,
   type RegisterInput,
 } from "@/lib/validators";
-import type { User } from "@/lib/types";
+import type { PasscodeScope, User } from "@/lib/types";
 import { nowIso, safeNextPath } from "@/lib/utils";
 
 const HOUR = 60 * 60 * 1000;
@@ -51,15 +58,19 @@ function limit(key: string, count: number, windowMs: number, message: string) {
 }
 
 export async function registerAction(input: RegisterInput): Promise<
-  ActionResult<{ redirectTo: string; devOtpCode?: string; devVerificationToken?: string }>
+  ActionResult<{ redirectTo: string; devOtpCode?: string; devVerificationToken?: string; trialStarted?: boolean }>
 > {
   return runAction(async () => {
     const ip = await clientIp();
     limit(`register:${ip}`, REGISTER_LIMIT, HOUR, "Too many sign-up attempts.");
     const data = parse(registerSchema, input);
-    const { user, devOtpCode, devVerificationToken } = await createAccount(data, ip);
+    const deviceId = await getDeviceId();
+    const { user, devVerificationToken, trialStarted } = await createAccount(data, ip, deviceId);
     await setSessionCookie(user);
-    return ok({ redirectTo: "/verify-phone", devOtpCode, devVerificationToken }, "Account created.");
+    return ok(
+      { redirectTo: "/onboarding", devVerificationToken, trialStarted },
+      trialStarted ? "Account created. Your 7-day trial has started." : "Account created."
+    );
   });
 }
 
@@ -74,11 +85,7 @@ export async function loginAction(input: {
     limit(`login:${ip}:${data.email.toLowerCase()}`, 8, FIFTEEN_MIN, "Too many sign-in attempts.");
     const user = await authenticate(data.email, data.password, ip);
     await setSessionCookie(user);
-    const redirectTo = !user.phoneVerified
-      ? "/verify-phone"
-      : !user.onboardingComplete
-        ? "/onboarding"
-        : safeNextPath(input.next);
+    const redirectTo = !user.onboardingComplete ? "/onboarding" : safeNextPath(input.next);
     return ok({ redirectTo });
   });
 }
@@ -137,53 +144,15 @@ export async function resendVerificationAction(): Promise<ActionResult<{ devToke
   });
 }
 
-export async function verifyPhoneAction(input: { code: string }): Promise<ActionResult<undefined>> {
-  return runAction(async () => {
-    const user = await requireUser();
-    limit(`verify-phone:${user.id}`, 10, FIFTEEN_MIN, "Too many code attempts.");
-    if (!/^\d{6}$/.test(input.code.trim())) return fail("Enter the 6-digit code.");
-    await verifyPhoneCode(user.id, input.code);
-    revalidatePath("/app", "layout");
-    return ok(undefined, "Phone number verified.");
-  });
-}
-
-export async function startPhoneVerificationAction(input: {
-  phone: string;
-}): Promise<ActionResult<{ devCode?: string }>> {
-  return runAction(async () => {
-    const user = await requireUser();
-    limit(`start-phone:${user.id}`, 5, FIFTEEN_MIN, "Too many verification attempts.");
-    const parsed = phoneSchema.safeParse(input?.phone);
-    if (!parsed.success) return fail(parsed.error.issues[0]?.message ?? "Enter a valid phone number.");
-    const updated = (await getStore()
-      .collection<User>("users")
-      .update(user.id, { phone: parsed.data, phoneVerified: false, updatedAt: nowIso() }))!;
-    const code = await issuePhoneOtp(updated);
-    return ok({ devCode: process.env.NODE_ENV === "development" ? code : undefined }, "Verification code sent.");
-  });
-}
-
-export async function resendPhoneAction(): Promise<ActionResult<{ devCode?: string }>> {
-  return runAction(async () => {
-    const user = await requireUser();
-    limit(`resend-otp:${user.id}`, 3, FIFTEEN_MIN, "Too many codes requested.");
-    const code = await issuePhoneOtp(user);
-    return ok({ devCode: process.env.NODE_ENV === "development" ? code : undefined }, "A new code was sent.");
-  });
-}
-
-export async function updateProfileAction(input: unknown): Promise<ActionResult<{ requiresPhoneVerification: boolean }>> {
+export async function updateProfileAction(input: unknown): Promise<ActionResult<undefined>> {
   return runAction(async () => {
     const user = await requireUser();
     const data = parse(profileSchema, input);
-    const phoneChanged = (data.phone ?? "") !== (user.phone ?? "");
-    const updated = await getStore()
+    await getStore()
       .collection<User>("users")
       .update(user.id, {
         name: data.name,
         phone: data.phone || null,
-        ...(phoneChanged ? { phoneVerified: false } : {}),
         country: data.country ? data.country.toUpperCase() : null,
         timezone: data.timezone,
         profession: data.profession || null,
@@ -196,11 +165,8 @@ export async function updateProfileAction(input: unknown): Promise<ActionResult<
         profileVisibility: data.profileVisibility,
         updatedAt: nowIso(),
       });
-    if (phoneChanged && updated?.phone) {
-      await issuePhoneOtp(updated);
-    }
     revalidatePath("/app", "layout");
-    return ok({ requiresPhoneVerification: phoneChanged && Boolean(data.phone) }, "Profile saved.");
+    return ok(undefined, "Profile saved.");
   });
 }
 
@@ -386,6 +352,192 @@ export async function markWelcomeSeenAction(): Promise<ActionResult<undefined>> 
       });
     return ok(undefined);
   });
+}
+
+function normalizeScopes(scopes: PasscodeScope[] | undefined, fallback: PasscodeScope[]): PasscodeScope[] {
+  const unique = [...new Set(scopes ?? [])].filter((scope): scope is PasscodeScope =>
+    (PASSCODE_SCOPES as readonly string[]).includes(scope)
+  );
+  return unique.length ? unique : fallback;
+}
+
+const DEFAULT_PASSCODE_SCOPES: PasscodeScope[] = ["app"];
+
+export async function setPasscodeAction(input: unknown): Promise<ActionResult<undefined>> {
+  return runAction(async () => {
+    const user = await requireUser();
+    limit(`passcode-set:${user.id}`, 6, FIFTEEN_MIN, "Too many attempts.");
+    if (user.passcodeHash) return fail("Your passcode is already set. Change it from settings instead.");
+    const data = parse(passcodeSchema, input);
+    await getStore()
+      .collection<User>("users")
+      .update(user.id, {
+        passcodeHash: await hashPassword(data.passcode),
+        passcodeSetAt: nowIso(),
+        passcodeScopes: normalizeScopes(data.scopes, DEFAULT_PASSCODE_SCOPES),
+        updatedAt: nowIso(),
+      });
+    await logAudit({ actor: user, action: "auth.passcode_set", targetType: "user", targetId: user.id });
+    await logAppEvent({
+      userId: user.id,
+      userEmail: user.email,
+      category: "security",
+      action: "passcode.set",
+      status: "success",
+      summary: "Created the 5-digit app passcode and chose its protected areas.",
+      path: "/app",
+      meta: { scopes: normalizeScopes(data.scopes, DEFAULT_PASSCODE_SCOPES) },
+    });
+    revalidatePath("/app", "layout");
+    return ok(undefined, "Passcode set. It protects the features you selected.");
+  });
+}
+
+export async function verifyPasscodeAction(input: {
+  passcode: string;
+  scope?: PasscodeScope;
+}): Promise<ActionResult<undefined>> {
+  return runAction(async () => {
+    const user = await requireUser();
+    limit(`passcode-try:${user.id}`, 10, FIFTEEN_MIN, "Too many incorrect passcodes.");
+    const data = parse(passcodeVerifySchema, input);
+    const valid = await verifyPassword(data.passcode, user.passcodeHash);
+    if (!valid) {
+      await logAppEvent({
+        userId: user.id,
+        userEmail: user.email,
+        category: "security",
+        action: "passcode.rejected",
+        status: "failed",
+        summary: `An incorrect passcode was entered${data.scope ? ` for the ${data.scope} area` : ""}.`,
+        path: null,
+        meta: { scope: data.scope ?? "app" },
+      });
+      return fail("That passcode is not correct.");
+    }
+    if (data.scope && data.scope !== "app") {
+      const store = await cookies();
+      store.set({
+        ...passcodeTicketCookieOptions(),
+        value: await signPasscodeTicket({ sub: user.id, scope: data.scope }),
+      });
+    }
+    await logAppEvent({
+      userId: user.id,
+      userEmail: user.email,
+      category: "security",
+      action: "passcode.unlocked",
+      status: "success",
+      summary: `Unlocked the ${data.scope ?? "app"} area with the passcode (valid for 15 minutes).`,
+      path: null,
+      meta: { scope: data.scope ?? "app" },
+    });
+    return ok(undefined);
+  });
+}
+
+export async function updatePasscodeScopesAction(input: { scopes: string[] }): Promise<ActionResult<undefined>> {
+  return runAction(async () => {
+    const user = await requireUser();
+    limit(`passcode-scopes:${user.id}`, 12, FIFTEEN_MIN, "Too many attempts.");
+    if (!user.passcodeHash) return fail("Set a passcode first.");
+    const data = parse(passcodeScopesSchema, input);
+    const scopes = normalizeScopes(data.scopes, DEFAULT_PASSCODE_SCOPES);
+    await getStore()
+      .collection<User>("users")
+      .update(user.id, { passcodeScopes: scopes, updatedAt: nowIso() });
+    await logAudit({
+      actor: user,
+      action: "auth.passcode_scopes_changed",
+      targetType: "user",
+      targetId: user.id,
+      meta: { scopes },
+    });
+    await logAppEvent({
+      userId: user.id,
+      userEmail: user.email,
+      category: "security",
+      action: "passcode.scopes_changed",
+      status: "success",
+      summary: `Changed which areas the passcode protects: ${scopes.join(", ")}.`,
+      path: "/app/settings",
+      meta: { scopes },
+    });
+    revalidatePath("/app", "layout");
+    return ok(undefined, "Passcode protection updated.");
+  });
+}
+
+export async function changePasscodeAction(input: {
+  current: string;
+  passcode: string;
+  confirm: string;
+  scopes?: PasscodeScope[];
+}): Promise<ActionResult<undefined>> {
+  return runAction(async () => {
+    const user = await requireUser();
+    limit(`passcode-change:${user.id}`, 6, FIFTEEN_MIN, "Too many attempts.");
+    if (!user.passcodeHash) return fail("Set a passcode first.");
+    const valid = await verifyPassword(input.current, user.passcodeHash);
+    if (!valid) return fail("Your current passcode is incorrect.");
+    const data = parse(passcodeSchema, { passcode: input.passcode, confirm: input.confirm });
+    await getStore()
+      .collection<User>("users")
+      .update(user.id, {
+        passcodeHash: await hashPassword(data.passcode),
+        passcodeSetAt: nowIso(),
+        passcodeScopes: normalizeScopes(data.scopes, user.passcodeScopes ?? DEFAULT_PASSCODE_SCOPES),
+        updatedAt: nowIso(),
+      });
+    await logAudit({ actor: user, action: "auth.passcode_changed", targetType: "user", targetId: user.id });
+    await logAppEvent({
+      userId: user.id,
+      userEmail: user.email,
+      category: "security",
+      action: "passcode.changed",
+      status: "success",
+      summary: "Changed the 5-digit app passcode.",
+      path: "/app/settings",
+      meta: { scopes: normalizeScopes(data.scopes, user.passcodeScopes ?? DEFAULT_PASSCODE_SCOPES) },
+    });
+    return ok(undefined, "Passcode updated.");
+  });
+}
+
+export async function changeEmailAction(input: { email: string; password: string }): Promise<ActionResult<undefined>> {
+  return runAction(async () => {
+    const user = await requireUser();
+    limit(`email-change:${user.id}`, 4, HOUR, "Too many email changes.");
+    const data = parse(changeEmailSchema, input);
+    if (user.passwordHash) {
+      const valid = await verifyPassword(data.password, user.passwordHash);
+      if (!valid) return fail("Password is incorrect.");
+    }
+    const normalized = data.email.trim().toLowerCase();
+    if (normalized !== user.emailNormalized) {
+      const existing = await getStore()
+        .collection<User>("users")
+        .find({ where: { emailNormalized: normalized }, limit: 1 });
+      if (existing.length) return fail("That email is already used by another account.");
+    }
+    const updated = (await getStore()
+      .collection<User>("users")
+      .update(user.id, {
+        email: normalized,
+        emailNormalized: normalized,
+        emailVerified: false,
+        tokenVersion: user.tokenVersion + 1,
+        updatedAt: nowIso(),
+      }))!;
+    await issueEmailVerification(updated);
+    await setSessionCookie(updated);
+    await logAudit({ actor: user, action: "auth.email_changed", targetType: "user", targetId: user.id });
+    return ok(undefined, "Email updated. Check your inbox to verify the new address.");
+  });
+}
+
+export async function deviceStatusAction(): Promise<ActionResult<{ deviceId: string }>> {
+  return runAction(async () => ok({ deviceId: await getDeviceId() }));
 }
 
 // Re-exported for auth pages that need token validation without a session.

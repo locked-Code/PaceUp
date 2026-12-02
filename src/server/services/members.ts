@@ -3,10 +3,12 @@ import { AppError } from "@/lib/errors";
 import { assignableRoles, can } from "@/lib/permissions";
 import { emitToProject, emitToUser } from "@/lib/realtime";
 import { notify } from "@/lib/notify";
+import { removalReasonLabels, removalSummary } from "@/lib/removal";
 import { nowIso } from "@/lib/utils";
 import type { Invitation, Project, ProjectMember, ProjectRole, User } from "@/lib/types";
 import { logAudit, requireProjectAccess } from "@/server/access";
 import { assertMemberLimit, getEntitlements } from "@/server/entitlements";
+import { recordMembershipEvent } from "./membership-events";
 import { logActivity } from "./projects";
 
 const INVITE_TTL_MS = 14 * 24 * 60 * 60 * 1000;
@@ -251,7 +253,13 @@ export async function updateMember(
   user: User,
   projectId: string,
   memberId: string,
-  input: { action: "role" | "suspend" | "remove" | "restore"; role?: ProjectRole; reason?: string }
+  input: {
+    action: "role" | "suspend" | "remove" | "restore";
+    role?: ProjectRole;
+    reason?: string;
+    reasons?: string[];
+    note?: string;
+  }
 ): Promise<ProjectMember> {
   const { project, membership: actorMembership } = await requireProjectAccess(projectId, user, "members.view");
   const capsOk =
@@ -284,20 +292,30 @@ export async function updateMember(
     if (!can(actorMembership.role, actorMembership.status, "members.manage")) {
       throw new AppError("Your role cannot suspend members.", { status: 403 });
     }
-    if (!input.reason?.trim()) throw new AppError("A reason is required to suspend a member.", { status: 422 });
+    const labels = removalReasonLabels(input.reasons ?? []);
+    const note = (input.note ?? input.reason ?? "").trim();
+    if (labels.length === 0) throw new AppError("Select at least one reason for the suspension.", { status: 422 });
+    if (!note) throw new AppError("Add a short explanation for the member.", { status: 422 });
     patch.status = "suspended";
     patch.suspendedAt = now;
-    patch.reason = input.reason.trim();
+    patch.reason = removalSummary(labels, note);
+    patch.removalReasons = labels;
     patch.appealStatus = "none";
+    input = { ...input, reason: note, reasons: labels };
   } else if (input.action === "remove") {
     if (!can(actorMembership.role, actorMembership.status, "members.manage")) {
       throw new AppError("Your role cannot remove members.", { status: 403 });
     }
-    if (!input.reason?.trim()) throw new AppError("A reason is required to remove a member.", { status: 422 });
+    const labels = removalReasonLabels(input.reasons ?? []);
+    const note = (input.note ?? input.reason ?? "").trim();
+    if (labels.length === 0) throw new AppError("Select at least one reason for removing the member.", { status: 422 });
+    if (!note) throw new AppError("Add a short explanation for the member.", { status: 422 });
     patch.status = "removed";
     patch.removedAt = now;
-    patch.reason = input.reason.trim();
+    patch.reason = removalSummary(labels, note);
+    patch.removalReasons = labels;
     patch.appealStatus = "none";
+    input = { ...input, reason: note, reasons: labels };
   } else {
     if (!can(actorMembership.role, actorMembership.status, "members.manage")) {
       throw new AppError("Your role cannot restore members.", { status: 403 });
@@ -311,6 +329,20 @@ export async function updateMember(
 
   const updated = (await db.collection<ProjectMember>("project_members").update(memberId, patch))!;
   await syncMemberCount(projectId);
+
+  if (input.action === "remove" || input.action === "suspend") {
+    await recordMembershipEvent(user, {
+      scope: "project",
+      action: input.action,
+      subjectUserId: member.userId,
+      scopeName: project.title,
+      reasons: input.reasons ?? [],
+      note: input.reason ?? "",
+      projectId,
+      role: member.role,
+      notifySubject: false,
+    });
+  }
 
   await notify({
     userId: member.userId,

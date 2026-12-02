@@ -1,8 +1,9 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { ArrowRight, FileText, Lock, Scale, ShieldCheck } from "lucide-react";
+import { ArrowRight, CreditCard, FileText, Lock, RotateCcw, Scale, ShieldCheck } from "lucide-react";
 import { SUPPORT_EMAIL } from "@/lib/constants";
+import { pageMetadata } from "@/lib/seo";
 
 export const LEGAL_DOCS = {
   privacy: {
@@ -15,7 +16,7 @@ export const LEGAL_DOCS = {
         heading: "Information we collect",
         body: [
           "Account information: name, email address, password hash, country, time zone, profession, skills, experience, bio, avatar, website and social links you choose to add.",
-          "Verification data: email verification status and, if you verify a phone number, the phone number and a hashed one-time code. Plain codes are never stored.",
+          "Verification data: email verification status and hashed one-time tokens. Plain verification tokens are never stored. A 4-digit app passcode is stored only as a bcrypt hash.",
           "Project data: projects, phases, batches, tasks, assignments, submissions, review decisions, messages, notifications, resources, portfolio items, poll responses and ratings you create.",
           "Billing data: plan and storage subscription status, invoices and payment references. Card or mobile-money details are processed by the payment provider and are not stored on PaceUp servers.",
           "Technical data: session identifiers, coarse request metadata (IP address for rate limiting and security), user agent, audit events and aggregated usage counters.",
@@ -34,11 +35,11 @@ export const LEGAL_DOCS = {
       {
         heading: "Sharing and processors",
         body: [
-          "Cloudinary stores media files you upload. Uploads are authorized by signed server requests.",
+          "Firebase Cloud Storage stores files uploaded on paid plans. Uploads are authorized and size-checked on the server, and the browser never receives privileged Firebase credentials.",
           "Google Firebase / Firestore stores application data when the Firestore backend is enabled; the local driver stores data on the deployment host.",
-          "Resend (email) and Twilio (SMS) deliver verification messages and notifications when configured.",
+          "Resend (email) delivers verification messages and notifications when configured. PaceUp does not use SMS one-time codes.",
           "Google Gemini processes prompts and the project context you explicitly submit to AI features. Keys remain server-side.",
-          "Payment providers (for example Flutterwave, Paddle or FastSpring, depending on your region and merchant approval) process checkout and send verified webhook events.",
+          "Flutterwave processes checkout, refunds and verified webhook events. PaceUp never stores full card or mobile-money credentials.",
           "We do not sell personal data. We do not share private contact details with other users unless you choose to make a field visible.",
         ],
       },
@@ -102,10 +103,10 @@ export const LEGAL_DOCS = {
       {
         heading: "Subscriptions, storage and payments",
         body: [
-          "Paid plans and storage packages are billed through the payment provider shown at checkout. Prices are displayed in USD. Local currency, taxes and available methods depend on the provider and your country.",
-          "Paid access and storage capacity activate only after a verified payment event. A browser success page alone does not grant entitlements.",
-          "Recurring billing is offered only where the provider supports it. Where recurring authorization is unavailable, renewal is manual and we notify you before expiry. Failed payments may enter a grace period, after which paid features pause.",
-          "You may cancel renewal at any time; access continues until the end of the paid period. Refunds are handled according to the provider's policy and applicable law. Storage overages are never charged silently: uploads are blocked at the allowance until you upgrade, buy additional capacity or delete files.",
+          "Paid plans and storage are billed through Flutterwave, the payment provider shown at checkout. Catalogue prices are in USD. Checkout displays the payment method, the provider fee and the exact total before you pay; local currency and available methods depend on Flutterwave and your country.",
+          "Paid access activates only after a verified payment event. A browser success page alone does not grant entitlements.",
+          "Recurring billing is offered only where Flutterwave supports the selected method. Where recurring authorization is unavailable, renewal is manual and we notify you before expiry. Failed payments may enter a grace period, after which paid features pause.",
+          "You may cancel renewal at any time; access continues until the end of the paid period. Refunds follow the refund policy. Storage overages are never charged silently: uploads are blocked at the allowance until you upgrade, buy additional capacity or delete files.",
         ],
       },
       {
@@ -151,9 +152,9 @@ export const LEGAL_DOCS = {
       {
         heading: "Authentication",
         body: [
-          "Passwords are hashed with bcrypt (12 rounds) and never returned by the API. Sessions use signed HS256 JWTs in an HttpOnly, SameSite=Lax cookie with a seven-day lifetime.",
-          "Each user has a token version; changing a password or revoking sessions invalidates existing tokens. Email verification and phone verification use hashed, expiring tokens and six-digit one-time codes with attempt limits.",
-          "Multi-factor options may be enabled by deployment administrators. OAuth via Google and GitHub is available when those providers are configured.",
+          "Passwords are hashed with bcrypt (12 rounds) and never returned by the API. Sessions use signed HS256 JWTs in an HttpOnly, SameSite=Lax cookie with a seven-day lifetime. A separate 4-digit app passcode, also stored as a bcrypt hash, locks the interface whenever the app reloads.",
+          "Each user has a token version; changing a password or revoking sessions invalidates existing tokens. Email verification uses hashed, expiring tokens with rate limits. Phone numbers are optional profile fields and are not used for SMS authentication.",
+          "OAuth via Google and GitHub is available when those providers are configured. Social sign-in requires the same policy acceptance as email registration.",
         ],
       },
       {
@@ -175,13 +176,13 @@ export const LEGAL_DOCS = {
         heading: "Payments and storage",
         body: [
           "Checkout is provider-independent. Webhooks are verified with signatures, deduplicated with idempotency keys and reconciled against provider records. Entitlements are granted only from verified server events.",
-          "Media uploads use short-lived signed Cloudinary parameters generated on the server; the browser never receives the API secret. Uploaded size is verified before usage is recorded, and quota checks occur before authorization.",
+          "Media uploads are written to Cloudflare R2 (or local disk in development) through server-authorized paths. The browser never receives storage credentials. Uploaded size is verified before usage is recorded, and quota checks occur before authorization. The Free plan includes 20 MB of storage.",
         ],
       },
       {
         heading: "Secrets and infrastructure",
         body: [
-          "Firebase Admin credentials, Cloudinary secrets, Gemini keys, mail/SMS credentials and payment secrets live only in server environment variables. They are never bundled into client code, and .env files are git-ignored.",
+          "Firebase Admin credentials, Cloudflare R2 service credentials, Gemini keys, mail credentials and payment secrets live only in server environment variables. They are never bundled into client code, and .env files are git-ignored.",
           "Rate limiting protects authentication, verification, contact and AI endpoints. The included limiter is in-memory and suited to a single node; multi-node deployments should use a shared limiter such as Redis.",
         ],
       },
@@ -201,6 +202,96 @@ export const LEGAL_DOCS = {
       },
     ],
   },
+billing: {
+    title: "Billing & checkout",
+    updated: "29 November 2026",
+    intro:
+      "This page explains how PaceUp prices, charges and renews paid plans, and what the checkout screen shows before you pay.",
+    sections: [
+      {
+        heading: "Plans and catalogue prices",
+        body: [
+          "Free plan: 2 projects, 20 MB of storage and 20 AI assists per month, no project chat. A new device also gets a one-time 7-day trial that allows a 3rd project creation. When the trial ends the workspace moves to the Free plan — nothing is deleted.",
+          "Pro is $7/month, Premium $19/month, Max $49/month and Organization starts at $65/month for 5 seats and 500 projects. Annual plans are 20% cheaper than twelve monthly payments.",
+          "Catalogue prices are the amount PaceUp must receive for the service. Payment-provider fees are shown separately at checkout.",
+        ],
+      },
+      {
+        heading: "Payment methods and fees",
+        body: [
+          "Checkout asks you to choose a payment method before paying. The fee depends on the method: card payments are planned at 6% and mobile money at 3%. The exact provider fee is displayed with the total before you confirm.",
+          "PaceUp grosses the charge up so the service price is still received after the provider fee. For example, a $7 Pro plan paid by card is displayed with its fee and total rather than hiding the difference.",
+          "Flutterwave determines which methods are available in your country and may add local taxes or currency conversion. PaceUp stores the base amount, fee, net amount and currency for every payment.",
+        ],
+      },
+      {
+        heading: "Activation and renewal",
+        body: [
+          "Paid access activates only after PaceUp verifies the transaction server-side or receives a signed Flutterwave webhook. A browser success page never grants access by itself.",
+          "Where the payment method supports recurring charges, renewal is automatic at the end of the period. Where it does not, you receive a reminder before expiry and renew manually.",
+          "If a renewal fails, the account enters a short grace period. After that, paid features pause and the workspace becomes read-only until payment succeeds.",
+        ],
+      },
+      {
+        heading: "Changing plans",
+        body: [
+          "Upgrades take effect after a verified payment. Downgrades and plan switches are prorated against the remaining paid period where the provider supports it; otherwise the new plan starts at the next renewal.",
+          "Organization seats, storage, AI assists and project allowances are configurable. Volume discounts apply at 10 seats (10%) and 25 seats (20%).",
+        ],
+      },
+      {
+        heading: "Disputes and support",
+        body: [
+          `If a charge looks wrong, contact ${SUPPORT_EMAIL} with the invoice number before opening a chargeback. Verified billing errors are corrected promptly.`,
+          "Nothing in this page limits rights that applicable consumer law gives you.",
+        ],
+      },
+    ],
+  },
+  refunds: {
+    title: "Refund policy",
+    updated: "29 November 2026",
+    intro:
+      "We refund unused paid service inside a clear window and disclose exactly what is returned. Payment-provider fees are not returned to PaceUp, so they are deducted from the refund.",
+    sections: [
+      {
+        heading: "The 7-day unused-service window",
+        body: [
+          "You may request a refund within 7 days of a successful payment if you have not used the paid service in that period: no paid uploads, no project chat, no AI assists above the trial allowance and no paid exports.",
+          "Requests after 7 days, or after meaningful use of the paid features, are reviewed case by case but are not guaranteed.",
+          "Organization invoices are reviewed individually because seats and storage may already be allocated to members.",
+        ],
+      },
+      {
+        heading: "What is refunded",
+        body: [
+          "The refund is the net amount PaceUp actually received: the total you paid minus the payment-provider fee and any non-recoverable currency-conversion cost. The fee is shown on the payment record and invoice.",
+          "Example: if you paid $7.45 by card and the provider retained $0.42, the refundable amount is $7.03. We do not silently keep more than the provider kept.",
+          "Where Flutterwave charges a separate refund fee, that fee is also deducted and shown before the refund is confirmed.",
+        ],
+      },
+      {
+        heading: "How refunds are processed",
+        body: [
+          "Approved refunds are sent back through Flutterwave to the original payment method. Card refunds typically take 3–15 business days; mobile money 3–5 business days; bank transfers 24–48 hours. These timelines are set by the provider and your bank.",
+          "When a refund completes, the related subscription is canceled and paid entitlements end. Files you uploaded remain available read-only for the retention period so you can export them.",
+          "If the provider rejects a refund, we tell you why and offer an alternative where one exists.",
+        ],
+      },
+      {
+        heading: "Chargebacks",
+        body: [
+          "Please contact support before opening a chargeback. A chargeback can suspend the account while the bank investigates and may add fees that PaceUp cannot recover.",
+        ],
+      },
+      {
+        heading: "How to request",
+        body: [
+          `Open Billing in the app and choose “Request a refund” on an eligible payment, or email ${SUPPORT_EMAIL} with your invoice number and reason. We acknowledge requests and record the outcome in the billing history.`,
+        ],
+      },
+    ],
+  },
 } as const;
 
 export type LegalSlug = keyof typeof LEGAL_DOCS;
@@ -211,13 +302,18 @@ export function isLegalSlug(value: string): value is LegalSlug {
 
 export function legalMetadata(slug: LegalSlug): Metadata {
   const doc = LEGAL_DOCS[slug];
-  return { title: doc.title, description: doc.intro };
+  return pageMetadata({
+    title: doc.title,
+    description: doc.intro,
+    path: `/legal/${slug}`,
+    type: "article",
+  });
 }
 
 export function LegalDocumentPage({ slug }: { slug: string }) {
   if (!isLegalSlug(slug)) notFound();
   const doc = LEGAL_DOCS[slug];
-  const icons = { privacy: Lock, terms: Scale, security: ShieldCheck } as const;
+  const icons = { privacy: Lock, terms: Scale, security: ShieldCheck, billing: CreditCard, refunds: RotateCcw } as const;
   const Icon = icons[slug];
 
   return (

@@ -102,6 +102,34 @@ export function toDateInput(value: string | Date | null | undefined): string {
   return d ? format(d, "yyyy-MM-dd") : "";
 }
 
+export function toTimeInput(value: string | Date | null | undefined): string {
+  const d = toDate(value);
+  return d ? format(d, "HH:mm") : "";
+}
+
+/** Human duration in years → months → weeks → days → hours → minutes. */
+export function formatDuration(ms: number): string {
+  if (!Number.isFinite(ms) || ms <= 0) return "0 minutes";
+  const minute = 60_000;
+  const units: [number, string][] = [
+    [365 * 24 * 60, "year"],
+    [30 * 24 * 60, "month"],
+    [7 * 24 * 60, "week"],
+    [24 * 60, "day"],
+    [60, "hour"],
+    [1, "minute"],
+  ];
+  let rest = Math.floor(ms / minute);
+  const parts: string[] = [];
+  for (const [size, name] of units) {
+    const value = Math.floor(rest / size);
+    rest -= value * size;
+    if (value > 0) parts.push(`${value} ${name}${value === 1 ? "" : "s"}`);
+    if (parts.length === 3) break;
+  }
+  return parts.join(" ") || "0 minutes";
+}
+
 export function daysBetween(a: string | Date, b: string | Date): number {
   const da = toDate(a);
   const db = toDate(b);

@@ -2,7 +2,7 @@ import { z } from "zod";
 import { getStore } from "@/lib/db";
 import { AppError } from "@/lib/errors";
 import { nowIso } from "@/lib/utils";
-import { validateDateRange, validateSiblingOverlap, validateWithinRange } from "@/lib/scheduling";
+import { toIsoStamp, validateDateRange, validateSiblingOverlap, validateWithinRange } from "@/lib/scheduling";
 import { structuralUnitSchema } from "@/lib/validators";
 import { emitToProject } from "@/lib/realtime";
 import type { Batch, Phase, Project, Task, User } from "@/lib/types";
@@ -15,15 +15,21 @@ function datePatch(input: StructuralInput) {
   return {
     title: input.title,
     description: input.description ?? null,
-    startDate: input.startDate,
-    endDate: input.endDate,
+    startDate: toIsoStamp(input.startDate, input.startTime),
+    endDate: toIsoStamp(input.endDate, input.endTime),
     status: input.status,
     priority: input.priority,
     dependencies: input.dependencies,
     resources: input.resources,
     links: input.links,
     responsibleId: input.responsibleId ?? null,
+    parallel: input.parallel,
   };
+}
+
+/** An item may overlap its siblings when it is marked parallel or the project allows it. */
+function overlapsAllowed(projectFlag: boolean, input: StructuralInput): boolean {
+  return projectFlag || input.parallel;
 }
 
 function checkDependencies(ids: string[], allowed: Set<string>, label: string): void {
@@ -36,17 +42,18 @@ export async function createPhase(user: User, projectId: string, input: Structur
   const { project } = await requireProjectAccess(projectId, user, "structure.manage");
   const db = getStore();
   const phases = await db.collection<Phase>("phases").find({ where: { projectId } });
+  const next = datePatch(input);
   const problem =
     validateWithinRange(
-      { startDate: input.startDate, endDate: input.endDate },
+      { startDate: next.startDate, endDate: next.endDate },
       { startDate: project.startDate, endDate: project.endDate },
       project.hierarchyLabels.level1,
       "project"
     ) ??
     validateSiblingOverlap(
-      { startDate: input.startDate, endDate: input.endDate, title: input.title },
-      phases,
-      project.allowParallelPhases,
+      { startDate: next.startDate, endDate: next.endDate, title: input.title },
+      phases.filter((p) => !p.parallel),
+      overlapsAllowed(project.allowParallelPhases, input),
       project.hierarchyLabels.level1
     );
   if (problem) throw new AppError(problem, { status: 422 });
@@ -56,7 +63,7 @@ export async function createPhase(user: User, projectId: string, input: Structur
   const phase: Phase = {
     id: crypto.randomUUID(),
     projectId,
-    ...datePatch(input),
+    ...next,
     description: input.description ?? undefined,
     responsibleId: input.responsibleId ?? null,
     order: phases.reduce((max, p) => Math.max(max, p.order), 0) + 1,
@@ -82,37 +89,41 @@ export async function updatePhase(user: User, projectId: string, phaseId: string
   const phase = await db.collection<Phase>("phases").get(phaseId);
   if (!phase || phase.projectId !== projectId) throw new AppError("Phase not found.", { status: 404 });
   const phases = await db.collection<Phase>("phases").find({ where: { projectId } });
+  const next = datePatch(input);
   const problem =
     validateWithinRange(
-      { startDate: input.startDate, endDate: input.endDate },
+      { startDate: next.startDate, endDate: next.endDate },
       { startDate: project.startDate, endDate: project.endDate },
       project.hierarchyLabels.level1,
       "project"
     ) ??
-    validateSiblingOverlap({ ...input, id: phaseId }, phases, project.allowParallelPhases, project.hierarchyLabels.level1);
+    validateSiblingOverlap(
+      { startDate: next.startDate, endDate: next.endDate, title: input.title, id: phaseId },
+      phases.filter((p) => !p.parallel),
+      overlapsAllowed(project.allowParallelPhases, input),
+      project.hierarchyLabels.level1
+    );
   if (problem) throw new AppError(problem, { status: 422 });
 
   const [batches, tasks] = await Promise.all([
     db.collection<Batch>("batches").find({ where: { projectId, phaseId } }),
     db.collection<Task>("tasks").find({ where: { projectId, phaseId } }),
   ]);
-  const outsideBatch = batches.find(
-    (b) => b.startDate.slice(0, 10) < input.startDate || b.endDate.slice(0, 10) > input.endDate
-  );
+  const outsideBatch = batches.find((b) => b.startDate < next.startDate || b.endDate > next.endDate);
   if (outsideBatch) {
     throw new AppError(
-      `“${outsideBatch.title}” falls outside the new phase dates. Adjust the batch first.`,
+      `“${outsideBatch.title}” falls outside the new ${project.hierarchyLabels.level1.toLowerCase()} times. Adjust the ${project.hierarchyLabels.level2.toLowerCase()} first.`,
       { status: 409, code: "range_conflict" }
     );
   }
-  const outsideTask = tasks.find(
-    (t) => t.startDate.slice(0, 10) < input.startDate || t.dueDate.slice(0, 10) > input.endDate
-  );
+  const outsideTask = tasks.find((t) => t.startDate < next.startDate || t.dueDate > next.endDate);
   if (outsideTask) {
-    throw new AppError(`Task “${outsideTask.title}” falls outside the new phase dates.`, { status: 409 });
+    throw new AppError(`Task “${outsideTask.title}” falls outside the new ${project.hierarchyLabels.level1.toLowerCase()} times.`, {
+      status: 409,
+    });
   }
   const updated = (await db.collection<Phase>("phases").update(phaseId, {
-    ...datePatch(input),
+    ...next,
     updatedAt: nowIso(),
   }))!;
   await logActivity({
@@ -159,17 +170,18 @@ export async function createBatch(user: User, projectId: string, input: Structur
   const phase = await db.collection<Phase>("phases").get(input.phaseId);
   if (!phase || phase.projectId !== projectId) throw new AppError("Phase not found.", { status: 404 });
   const siblings = await db.collection<Batch>("batches").find({ where: { projectId, phaseId: phase.id } });
+  const next = datePatch(input);
   const problem =
     validateWithinRange(
-      { startDate: input.startDate, endDate: input.endDate },
+      { startDate: next.startDate, endDate: next.endDate },
       { startDate: phase.startDate, endDate: phase.endDate },
       project.hierarchyLabels.level2,
       project.hierarchyLabels.level1
     ) ??
     validateSiblingOverlap(
-      input,
-      siblings,
-      project.allowParallelBatches,
+      { startDate: next.startDate, endDate: next.endDate, title: input.title },
+      siblings.filter((b) => !b.parallel),
+      overlapsAllowed(project.allowParallelBatches, input),
       project.hierarchyLabels.level2
     );
   if (problem) throw new AppError(problem, { status: 422 });
@@ -181,7 +193,7 @@ export async function createBatch(user: User, projectId: string, input: Structur
     id: crypto.randomUUID(),
     projectId,
     phaseId: phase.id,
-    ...datePatch(input),
+    ...next,
     description: input.description ?? undefined,
     responsibleId: input.responsibleId ?? null,
     order: siblings.reduce((max, b) => Math.max(max, b.order), 0) + 1,
@@ -210,30 +222,31 @@ export async function updateBatch(user: User, projectId: string, batchId: string
   const phase = await db.collection<Phase>("phases").get(phaseId);
   if (!phase || phase.projectId !== projectId) throw new AppError("Phase not found.", { status: 404 });
   const siblings = await db.collection<Batch>("batches").find({ where: { projectId, phaseId } });
+  const next = datePatch(input);
   const problem =
     validateWithinRange(
-      { startDate: input.startDate, endDate: input.endDate },
+      { startDate: next.startDate, endDate: next.endDate },
       { startDate: phase.startDate, endDate: phase.endDate },
       project.hierarchyLabels.level2,
       project.hierarchyLabels.level1
     ) ??
     validateSiblingOverlap(
-      { ...input, id: batchId },
-      siblings,
-      project.allowParallelBatches,
+      { startDate: next.startDate, endDate: next.endDate, title: input.title, id: batchId },
+      siblings.filter((b) => !b.parallel),
+      overlapsAllowed(project.allowParallelBatches, input),
       project.hierarchyLabels.level2
     );
   if (problem) throw new AppError(problem, { status: 422 });
 
   const tasks = await db.collection<Task>("tasks").find({ where: { projectId, batchId } });
-  const outside = tasks.find(
-    (t) => t.startDate.slice(0, 10) < input.startDate || t.dueDate.slice(0, 10) > input.endDate
-  );
+  const outside = tasks.find((t) => t.startDate < next.startDate || t.dueDate > next.endDate);
   if (outside) {
-    throw new AppError(`Task “${outside.title}” falls outside the new batch dates. Adjust it first.`, { status: 409 });
+    throw new AppError(`Task “${outside.title}” falls outside the new ${project.hierarchyLabels.level2.toLowerCase()} times. Adjust it first.`, {
+      status: 409,
+    });
   }
   const updated = (await db.collection<Batch>("batches").update(batchId, {
-    ...datePatch(input),
+    ...next,
     phaseId,
     updatedAt: nowIso(),
   }))!;

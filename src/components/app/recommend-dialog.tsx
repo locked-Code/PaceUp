@@ -15,10 +15,12 @@ export function RecommendDialog({
   toUserId,
   toName,
   projects,
+  orgId = null,
 }: {
   toUserId: string;
   toName: string;
   projects: { id: string; title: string }[];
+  orgId?: string | null;
 }) {
   const router = useRouter();
   const [open, setOpen] = React.useState(false);
@@ -30,7 +32,8 @@ export function RecommendDialog({
   async function submit() {
     setBusy(true);
     const result = await createRecommendationAction({
-      projectId,
+      projectId: orgId ? null : projectId,
+      orgId: orgId ?? null,
       toUserId,
       message: message.trim(),
       tags: tags
@@ -61,24 +64,27 @@ export function RecommendDialog({
           <DialogHeader>
             <DialogTitle>Recommend {toName}</DialogTitle>
             <DialogDescription>
-              Recommendations appear on their portfolio and profile. Only shared projects are available.
+              Recommendations appear on their portfolio and profile. You can recommend from a shared project or from
+              your organization.
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-3">
-            <Field label="Project" required>
-              <Select value={projectId} onValueChange={setProjectId}>
-                <SelectTrigger>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {projects.map((project) => (
-                    <SelectItem key={project.id} value={project.id}>
-                      {project.title}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </Field>
+            {!orgId && (
+              <Field label="Project" required>
+                <Select value={projectId} onValueChange={setProjectId}>
+                  <SelectTrigger>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {projects.map((project) => (
+                      <SelectItem key={project.id} value={project.id}>
+                        {project.title}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </Field>
+            )}
             <Field label="Recommendation" required hint="Minimum 20 characters. Be specific about their contribution.">
               <Textarea value={message} onChange={(e) => setMessage(e.target.value)} rows={4} maxLength={1000} />
             </Field>
@@ -90,7 +96,7 @@ export function RecommendDialog({
             <Button variant="outline" onClick={() => setOpen(false)} disabled={busy}>
               Cancel
             </Button>
-            <Button onClick={submit} loading={busy} disabled={!projectId || message.trim().length < 20}>
+            <Button onClick={submit} loading={busy} disabled={(!orgId && !projectId) || message.trim().length < 20}>
               Post recommendation
             </Button>
           </DialogFooter>

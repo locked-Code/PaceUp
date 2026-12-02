@@ -93,19 +93,40 @@ export function ProjectHeader({
   return (
     <div className="space-y-4">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-        <div className="min-w-0 space-y-2">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="size-3 rounded-[2px]" style={{ backgroundColor: project.accentColor }} aria-hidden />
-            <ProjectStatusBadge status={project.status} />
-            <RoleBadge role={role} />
-            <span className="text-[11px] text-muted-foreground">{project.category}</span>
-            <span className="text-[11px] capitalize text-muted-foreground">{project.priority} priority</span>
+        <div className="flex min-w-0 items-start gap-3">
+          {project.logoDataUrl ? (
+            <img
+              src={project.logoDataUrl}
+              alt={`${project.title} logo`}
+              width={52}
+              height={52}
+              className="mt-0.5 size-[52px] shrink-0 rounded-lg border border-border object-cover"
+            />
+          ) : (
+            <div
+              className="mt-0.5 grid size-[52px] shrink-0 place-items-center rounded-lg border border-border text-[15px] font-semibold text-white"
+              style={{ backgroundColor: project.accentColor }}
+              aria-hidden
+            >
+              {project.title.slice(0, 2).toUpperCase()}
+            </div>
+          )}
+          <div className="min-w-0 space-y-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <ProjectStatusBadge status={project.status} />
+              <RoleBadge role={role} />
+              <span className="text-[11px] text-muted-foreground">{project.category}</span>
+              <span className="text-[11px] capitalize text-muted-foreground">{project.priority} priority</span>
+              <span className="rounded-[3px] border border-border px-1.5 py-0.5 text-[10px] capitalize text-muted-foreground">
+                {project.methodology ?? "hybrid"}
+              </span>
+            </div>
+            <h1 className="page-title break-words">{project.title}</h1>
+            <p className="text-[13px] text-muted-foreground">
+              {formatDate(project.startDate)} → {formatDate(project.endDate)} · {project.memberCount} member
+              {project.memberCount === 1 ? "" : "s"} · {project.timezone}
+            </p>
           </div>
-          <h1 className="page-title break-words">{project.title}</h1>
-          <p className="text-[13px] text-muted-foreground">
-            {formatDate(project.startDate)} → {formatDate(project.endDate)} · {project.memberCount} member
-            {project.memberCount === 1 ? "" : "s"} · {project.timezone}
-          </p>
         </div>
         <div className="flex shrink-0 flex-wrap items-center gap-2">
           {draftLike && canActivate && (

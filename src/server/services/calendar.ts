@@ -1,7 +1,7 @@
 import { getStore } from "@/lib/db";
 import { dateOnly, findAssigneeConflicts, projectWeekNumber, scheduleVarianceDays } from "@/lib/scheduling";
 import { nowIso } from "@/lib/utils";
-import type { Batch, Phase, Project, ProjectMember, Task, User } from "@/lib/types";
+import type { Batch, PersonalTodo, Phase, Project, ProjectMember, Task, User } from "@/lib/types";
 import { requireProjectAccess } from "@/server/access";
 
 export interface CalendarConflict {
@@ -74,17 +74,22 @@ export async function getCalendarData(projectId: string, user: User): Promise<Ca
   return { project, phases, batches, tasks, conflicts, overdue, variance, weekNumbers };
 }
 
+export type GlobalCalendarKind = "phase" | "batch" | "task" | "todo";
+
 export interface GlobalCalendarRow {
   id: string;
-  projectId: string;
+  kind: GlobalCalendarKind;
+  projectId: string | null;
   projectTitle: string;
   projectAccent: string;
   title: string;
   startDate: string;
   endDate: string;
-  status: Task["status"];
-  priority: Task["priority"];
+  status: string;
+  priority?: Task["priority"];
   assigneeIds: string[];
+  /** Planned effort for the row, used to show hours per day. */
+  hours?: number;
 }
 
 export interface GlobalCalendarData {
@@ -100,29 +105,88 @@ export async function getGlobalCalendar(user: User): Promise<GlobalCalendarData>
   const projectIds = new Set(memberships.map((m) => m.projectId));
   const allProjects = await db.collection<Project>("projects").find();
   const projects = allProjects.filter((p) => projectIds.has(p.id) && p.status !== "archived");
-  const tasks = (
-    await Promise.all(projects.map((p) => db.collection<Task>("tasks").find({ where: { projectId: p.id } })))
-  ).flat();
+  const [phases, batches, tasks, todos] = await Promise.all([
+    Promise.all(projects.map((p) => db.collection<Phase>("phases").find({ where: { projectId: p.id } }))).then((rows) => rows.flat()),
+    Promise.all(projects.map((p) => db.collection<Batch>("batches").find({ where: { projectId: p.id } }))).then((rows) => rows.flat()),
+    Promise.all(projects.map((p) => db.collection<Task>("tasks").find({ where: { projectId: p.id } }))).then((rows) => rows.flat()),
+    db.collection<PersonalTodo>("personal_todos").find({ where: { userId: user.id } }),
+  ]);
+  const projectById = new Map(projects.map((project) => [project.id, project]));
+  const containerStatus = (status: string) => (status === "completed" ? "completed" : status);
+
+  const rows: GlobalCalendarRow[] = [];
+
+  for (const phase of phases) {
+    const project = projectById.get(phase.projectId);
+    if (!project) continue;
+    rows.push({
+      id: phase.id,
+      kind: "phase",
+      projectId: project.id,
+      projectTitle: project.title,
+      projectAccent: project.accentColor,
+      title: phase.title,
+      startDate: phase.startDate,
+      endDate: phase.endDate,
+      status: containerStatus(phase.status),
+      assigneeIds: phase.responsibleId ? [phase.responsibleId] : [],
+    });
+  }
+
+  for (const batch of batches) {
+    const project = projectById.get(batch.projectId);
+    if (!project) continue;
+    rows.push({
+      id: batch.id,
+      kind: "batch",
+      projectId: project.id,
+      projectTitle: project.title,
+      projectAccent: project.accentColor,
+      title: batch.title,
+      startDate: batch.startDate,
+      endDate: batch.endDate,
+      status: containerStatus(batch.status),
+      assigneeIds: batch.responsibleId ? [batch.responsibleId] : [],
+    });
+  }
+
+  for (const task of tasks) {
+    if (task.status === "cancelled") continue;
+    const project = projectById.get(task.projectId);
+    if (!project) continue;
+    rows.push({
+      id: task.id,
+      kind: "task",
+      projectId: project.id,
+      projectTitle: project.title,
+      projectAccent: project.accentColor,
+      title: task.title,
+      startDate: task.startDate,
+      endDate: task.dueDate,
+      status: task.status,
+      priority: task.priority,
+      assigneeIds: task.assigneeIds,
+      hours: task.estimateHours ?? undefined,
+    });
+  }
+
+  for (const todo of todos) {
+    rows.push({
+      id: todo.id,
+      kind: "todo",
+      projectId: null,
+      projectTitle: "Personal",
+      projectAccent: "#64748b",
+      title: todo.title,
+      startDate: todo.startDate,
+      endDate: todo.dueDate ?? todo.startDate,
+      status: todo.done ? "completed" : "open",
+      assigneeIds: [user.id],
+    });
+  }
 
   return {
-    rows: tasks
-      .filter((t) => t.status !== "cancelled")
-      .map((t) => {
-        const project = projects.find((p) => p.id === t.projectId)!;
-        return {
-          id: t.id,
-          projectId: t.projectId,
-          projectTitle: project.title,
-          projectAccent: project.accentColor,
-          title: t.title,
-          startDate: t.startDate,
-          endDate: t.dueDate,
-          status: t.status,
-          priority: t.priority,
-          assigneeIds: t.assigneeIds,
-        };
-      })
-      .sort((a, b) => a.endDate.localeCompare(b.endDate)),
+    rows: rows.sort((a, b) => a.endDate.localeCompare(b.endDate)),
     projects: projects.map((p) => ({ id: p.id, title: p.title, accentColor: p.accentColor })),
   };
 }

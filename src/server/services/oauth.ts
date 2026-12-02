@@ -5,6 +5,9 @@ import { notify } from "@/lib/notify";
 import { logAudit } from "@/server/access";
 import type { User } from "@/lib/types";
 import { findUserByEmail, findUserByFirebaseUid } from "./auth";
+import { policyAcceptanceRecord, startTrial } from "./trials";
+
+export type OAuthProviderId = "google" | "github" | "twitter" | "apple";
 
 export interface OAuthProfile {
   uid: string;
@@ -12,8 +15,15 @@ export interface OAuthProfile {
   emailVerified: boolean;
   name: string;
   avatarUrl: string | null;
-  provider: "google" | "github";
+  provider: OAuthProviderId;
 }
+
+const FIREBASE_PROVIDER_MAP: Record<string, OAuthProviderId> = {
+  "google.com": "google",
+  "github.com": "github",
+  "twitter.com": "twitter",
+  "apple.com": "apple",
+};
 
 function clientConfigured(): boolean {
   return Boolean(
@@ -24,10 +34,24 @@ function clientConfigured(): boolean {
   );
 }
 
-/** OAuth buttons render only when the browser-side Firebase config exists. */
-export function oauthProvidersVisible(): { google: boolean; github: boolean } {
+/**
+ * Which social buttons to show. Google and GitHub are on by default; add
+ * "twitter" and/or "apple" to NEXT_PUBLIC_OAUTH_PROVIDERS once those providers
+ * are enabled in the Firebase console.
+ */
+export function oauthProvidersVisible(): Record<OAuthProviderId, boolean> {
   const visible = clientConfigured();
-  return { google: visible, github: visible };
+  const requested = (process.env.NEXT_PUBLIC_OAUTH_PROVIDERS ?? "google,github")
+    .split(",")
+    .map((value) => value.trim().toLowerCase())
+    .filter(Boolean);
+  const enabled = new Set(requested);
+  return {
+    google: visible && enabled.has("google"),
+    github: visible && enabled.has("github"),
+    twitter: visible && enabled.has("twitter"),
+    apple: visible && enabled.has("apple"),
+  };
 }
 
 export async function verifyFirebaseIdToken(idToken: string): Promise<OAuthProfile> {
@@ -63,9 +87,9 @@ export async function verifyFirebaseIdToken(idToken: string): Promise<OAuthProfi
   }
 
   const providerId = decoded.firebase?.sign_in_provider ?? "";
-  const provider = providerId === "github.com" ? "github" : "google";
-  if (providerId !== "github.com" && providerId !== "google.com") {
-    throw new AppError("Only Google and GitHub sign-in are supported.", { status: 400, code: "provider_unsupported" });
+  const provider = FIREBASE_PROVIDER_MAP[providerId];
+  if (!provider) {
+    throw new AppError("This sign-in provider is not supported yet.", { status: 400, code: "provider_unsupported" });
   }
   if (!decoded.email || !decoded.email_verified) {
     throw new AppError("Your provider did not return a verified email address.", {
@@ -84,7 +108,12 @@ export async function verifyFirebaseIdToken(idToken: string): Promise<OAuthProfi
   };
 }
 
-export async function provisionOAuthUser(profile: OAuthProfile, ip: string): Promise<User> {
+export async function provisionOAuthUser(
+  profile: OAuthProfile,
+  ip: string,
+  deviceId: string,
+  policiesAccepted: boolean
+): Promise<User> {
   const users = getStore().collection<User>("users");
   const existing = (await findUserByFirebaseUid(profile.uid)) ?? (await findUserByEmail(profile.email));
 
@@ -117,6 +146,12 @@ export async function provisionOAuthUser(profile: OAuthProfile, ip: string): Pro
   }
 
   const now = nowIso();
+  if (!policiesAccepted) {
+    throw new AppError("Accept the terms, privacy, security, billing and refund policies before creating an account.", {
+      status: 422,
+      code: "policies_required",
+    });
+  }
   const user: User = {
     id: crypto.randomUUID(),
     email: profile.email,
@@ -128,6 +163,14 @@ export async function provisionOAuthUser(profile: OAuthProfile, ip: string): Pro
     phone: null,
     phoneVerified: false,
     emailVerified: true,
+    passcodeHash: null,
+    passcodeSetAt: null,
+    signupDeviceId: deviceId,
+    referralCode: `PU${Math.random().toString(36).slice(2, 8).toUpperCase()}`,
+    referredBy: null,
+    referralDaysEarned: 0,
+    referralDaysAvailable: 0,
+    policyAcceptances: policyAcceptanceRecord(),
     country: null,
     timezone: "UTC",
     profession: null,
@@ -152,12 +195,15 @@ export async function provisionOAuthUser(profile: OAuthProfile, ip: string): Pro
     updatedAt: now,
   };
   await users.insert(user);
+  const trial = await startTrial(user, deviceId);
   await notify({
     userId: user.id,
     type: "system",
-    title: "Welcome to PaceUp",
-    body: "Add and verify your phone number, then complete your profile to get started.",
-    href: "/verify-phone",
+    title: trial.started ? "Your 7-day trial has started" : "Welcome to PaceUp",
+    body: trial.started
+      ? "Create up to 3 projects, invite your team and plan your first delivery. After the 7-day trial you keep the Free plan with 2 projects and 20 MB of storage."
+      : "This device has already used its 7-day trial, so your account starts on the Free plan: 2 projects, 20 MB of storage and 20 AI assists per month. Upgrade anytime for more.",
+    href: trial.started ? "/onboarding" : "/app/billing",
   });
   await logAudit({
     actor: { id: user.id, email: user.email },

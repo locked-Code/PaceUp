@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import { getStore } from "@/lib/db";
@@ -7,6 +6,7 @@ import { nowIso } from "@/lib/utils";
 import type { Project, Resource, StoragePackage, User } from "@/lib/types";
 import { getEntitlements } from "@/server/entitlements";
 import { logAudit, requireProjectAccess } from "@/server/access";
+import { deleteR2File, r2Configured } from "@/server/services/r2";
 
 export const STORAGE_CATEGORIES = [
   "images",
@@ -51,14 +51,24 @@ export function storageCategory(mimeType: string | null | undefined, fileName?: 
   return "other";
 }
 
-export function cloudinaryConfigured(): boolean {
-  return Boolean(
-    process.env.CLOUDINARY_CLOUD_NAME && process.env.CLOUDINARY_API_KEY && process.env.CLOUDINARY_API_SECRET
-  );
+export type MediaProvider = "r2" | "local";
+
+/**
+ * An explicit MEDIA_PROVIDER wins when set. A forced provider whose credentials
+ * are missing degrades to "local", which production rejects — a misconfigured
+ * deploy fails closed instead of silently accepting uploads. Otherwise: R2
+ * when configured, local disk otherwise. Firebase Storage is not used.
+ */
+export function mediaProvider(): MediaProvider {
+  const forced = process.env.MEDIA_PROVIDER?.trim().toLowerCase();
+  if (forced === "local") return "local";
+  if (forced === "r2") return r2Configured() ? "r2" : "local";
+  if (r2Configured()) return "r2";
+  return "local";
 }
 
 function localMediaDir(): string {
-  const dir = path.join(process.cwd(), process.env.DATA_DIR ?? ".data", "media");
+  const dir = path.resolve(process.cwd(), process.env.DATA_DIR ?? ".data", "media");
   return dir;
 }
 
@@ -74,7 +84,7 @@ export interface StorageSummary {
   maxFileSizeMb: number;
   resourceCount: number;
   byCategory: Record<StorageCategory, number>;
-  provider: "cloudinary" | "local";
+  provider: MediaProvider;
 }
 
 export async function getStorageEntries(ownerId: string): Promise<Resource[]> {
@@ -111,7 +121,7 @@ export async function getStorageSummary(owner: User): Promise<StorageSummary> {
     maxFileSizeMb: pkg?.costs.maxFileSizeMb ?? 25,
     resourceCount: resources.length,
     byCategory,
-    provider: cloudinaryConfigured() ? "cloudinary" : "local",
+    provider: mediaProvider(),
   };
 }
 
@@ -124,7 +134,7 @@ export async function assertUploadAllowed(
   const summary = await getStorageSummary(owner);
   if (summary.provider === "local" && process.env.NODE_ENV === "production" && !process.env.ALLOW_LOCAL_MEDIA) {
     throw new AppError(
-      "Media storage is not configured. Add Cloudinary credentials before uploading files in production.",
+      "Media storage is not configured. Add Cloudflare R2 credentials before uploading files in production.",
       { status: 503, code: "storage_unavailable" }
     );
   }
@@ -133,6 +143,12 @@ export async function assertUploadAllowed(
     throw new AppError(`Files are limited to ${summary.maxFileSizeMb} MB on your storage package.`, {
       status: 413,
       code: "file_too_large",
+    });
+  }
+  if (summary.capacityBytes <= 0) {
+    throw new AppError("Your plan does not include storage. Upgrade to a paid plan to upload files.", {
+      status: 403,
+      code: "storage_unavailable_on_plan",
     });
   }
   if (summary.usedBytes + incomingBytes > summary.capacityBytes) {
@@ -148,86 +164,6 @@ export async function assertUploadAllowed(
     throw new AppError("This file type is not supported for uploads.", { status: 415, code: "unsupported_type" });
   }
   return { summary, category: storageCategory(mimeType, fileName) };
-}
-
-/* ------------------------------ Cloudinary ------------------------------- */
-
-export function signCloudinaryParams(params: Record<string, string | number>): string {
-  const secret = process.env.CLOUDINARY_API_SECRET;
-  if (!secret) throw new AppError("Cloudinary is not configured.", { status: 503 });
-  const sorted = Object.keys(params)
-    .sort()
-    .map((key) => `${key}=${params[key]}`)
-    .join("&");
-  return createHash("sha1").update(`${sorted}${secret}`).digest("hex");
-}
-
-export function cloudinaryUploadParams(ownerId: string, projectId: string): {
-  cloudName: string;
-  apiKey: string;
-  timestamp: number;
-  folder: string;
-  signature: string;
-  uploadUrl: string;
-} {
-  const cloudName = process.env.CLOUDINARY_CLOUD_NAME;
-  const apiKey = process.env.CLOUDINARY_API_KEY;
-  if (!cloudName || !apiKey) throw new AppError("Cloudinary is not configured.", { status: 503 });
-  const timestamp = Math.floor(Date.now() / 1000);
-  const folder = `paceup/${ownerId}/${projectId}`;
-  const signature = signCloudinaryParams({ folder, timestamp });
-  return {
-    cloudName,
-    apiKey,
-    timestamp,
-    folder,
-    signature,
-    uploadUrl: `https://api.cloudinary.com/v1_1/${cloudName}/auto/upload`,
-  };
-}
-
-interface CloudinaryApiResource {
-  public_id: string;
-  secure_url: string;
-  bytes: number;
-  resource_type: string;
-  format?: string;
-  original_filename?: string;
-  created_at?: string;
-}
-
-export async function fetchCloudinaryResource(publicId: string, resourceType: string): Promise<CloudinaryApiResource> {
-  const cloudName = process.env.CLOUDINARY_CLOUD_NAME;
-  const apiKey = process.env.CLOUDINARY_API_KEY;
-  const secret = process.env.CLOUDINARY_API_SECRET;
-  if (!cloudName || !apiKey || !secret) throw new AppError("Cloudinary is not configured.", { status: 503 });
-  const auth = Buffer.from(`${apiKey}:${secret}`).toString("base64");
-  const res = await fetch(
-    `https://api.cloudinary.com/v1_1/${cloudName}/resources/${encodeURIComponent(resourceType)}/upload/${encodeURIComponent(publicId)}`,
-    { headers: { Authorization: `Basic ${auth}` }, cache: "no-store" }
-  );
-  if (!res.ok) {
-    throw new AppError("The uploaded file could not be verified with Cloudinary.", { status: 502 });
-  }
-  return (await res.json()) as CloudinaryApiResource;
-}
-
-export async function destroyCloudinaryResource(publicId: string, resourceType: string): Promise<void> {
-  if (!cloudinaryConfigured()) return;
-  const cloudName = process.env.CLOUDINARY_CLOUD_NAME!;
-  const apiKey = process.env.CLOUDINARY_API_KEY!;
-  const timestamp = Math.floor(Date.now() / 1000);
-  const signature = signCloudinaryParams({ public_id: publicId, timestamp });
-  const body = new URLSearchParams({
-    public_id: publicId,
-    timestamp: String(timestamp),
-    api_key: apiKey,
-    signature,
-  });
-  await fetch(`https://api.cloudinary.com/v1_1/${cloudName}/${resourceType}/destroy`, {
-    method: "POST",
-    body,
-  }).catch(() => undefined);
 }
 
 /* --------------------------------- Local --------------------------------- */
@@ -328,13 +264,6 @@ export async function listProjectResources(projectId: string): Promise<Resource[
     .find({ where: { projectId }, orderBy: { field: "uploadedAt", direction: "desc" }, limit: 300 });
 }
 
-function cloudinaryResourceType(mimeType: string | null | undefined): "image" | "video" | "raw" {
-  const mime = mimeType ?? "";
-  if (mime.startsWith("video/")) return "video";
-  if (mime.startsWith("image/") || mime.includes("pdf")) return "image";
-  return "raw";
-}
-
 export async function deleteResourceRecord(user: User, projectId: string, resourceId: string): Promise<void> {
   const { membership } = await requireProjectAccess(projectId, user, "project.view");
   const db = getStore();
@@ -344,9 +273,7 @@ export async function deleteResourceRecord(user: User, projectId: string, resour
   if (resource.uploaderId !== user.id && !leadership) {
     throw new AppError("Only the uploader, a lead, manager or the owner can delete this file.", { status: 403 });
   }
-  if (resource.provider === "cloudinary" && resource.publicId) {
-    await destroyCloudinaryResource(resource.publicId, cloudinaryResourceType(resource.mimeType));
-  }
+  if (resource.provider === "r2" && resource.publicId) await deleteR2File(resource.publicId);
   if (resource.provider === "local" && resource.publicId) await deleteLocalFile(resource.publicId);
   await db.collection<Resource>("resources").remove(resourceId);
   await logAudit({

@@ -3,41 +3,86 @@ import { cookies } from "next/headers";
 import { GeistSans } from "geist/font/sans";
 import { GeistMono } from "geist/font/mono";
 import type { CSSProperties } from "react";
+import type { ThemeMode } from "@/lib/types";
 import "./globals.css";
 import { getCurrentUser } from "@/lib/auth/session";
 import { getAccent } from "@/lib/accents";
 import { cn } from "@/lib/utils";
 import { Toaster } from "@/components/ui/toaster";
+import { ThemeProvider } from "@/components/theme/theme-provider";
+import { PwaRegister } from "@/components/app/pwa-register";
+import { AppBootSplash } from "@/components/system/app-boot-splash";
+import { NavigationLoader } from "@/components/system/navigation-loader";
+import { JsonLd } from "@/components/seo/json-ld";
+import {
+  DEFAULT_KEYWORDS,
+  SITE_DESCRIPTION,
+  SITE_NAME,
+  SITE_URL,
+  organizationSchema,
+  websiteSchema,
+} from "@/lib/seo";
+
+const googleVerification = process.env.GOOGLE_SITE_VERIFICATION?.trim();
+const bingVerification = process.env.BING_SITE_VERIFICATION?.trim();
 
 export const metadata: Metadata = {
-  metadataBase: new URL(process.env.APP_URL ?? "http://localhost:3000"),
+  metadataBase: new URL(SITE_URL),
   title: {
-    default: "PaceUp — Plan Smart. Move Forward.",
-    template: "%s · PaceUp",
+    default: `${SITE_NAME} — Plan Smart. Move Forward.`,
+    template: `%s · ${SITE_NAME}`,
   },
-  description:
-    "PaceUp is an international project management and team collaboration platform. Plan phases and batches, assign tasks, approve work, track time and collaborate in real time.",
-  applicationName: "PaceUp",
+  description: SITE_DESCRIPTION,
+  keywords: DEFAULT_KEYWORDS,
+  applicationName: SITE_NAME,
+  authors: [{ name: SITE_NAME, url: SITE_URL }],
+  creator: SITE_NAME,
+  publisher: SITE_NAME,
+  category: "productivity",
+  appleWebApp: {
+    capable: true,
+    title: SITE_NAME,
+    statusBarStyle: "default",
+  },
+  formatDetection: { telephone: false },
   icons: {
     icon: [{ url: "/favicon.png", sizes: "64x64", type: "image/png" }],
     apple: [{ url: "/brand/paceup-icon-180.png", sizes: "180x180" }],
   },
   openGraph: {
-    title: "PaceUp — Plan Smart. Move Forward.",
+    title: `${SITE_NAME} — Plan Smart. Move Forward.`,
     description:
       "International project management, task approvals, real-time collaboration and AI planning in one calm workspace.",
-    siteName: "PaceUp",
-    images: [{ url: "/brand/paceup-icon-512.png", width: 512, height: 512, alt: "PaceUp" }],
+    siteName: SITE_NAME,
+    locale: "en_US",
     type: "website",
   },
   twitter: {
-    card: "summary",
-    title: "PaceUp — Plan Smart. Move Forward.",
+    card: "summary_large_image",
+    title: `${SITE_NAME} — Plan Smart. Move Forward.`,
     description: "Projects, tasks, approvals and collaboration for teams everywhere.",
-    images: ["/brand/paceup-icon-512.png"],
   },
-  robots: { index: true, follow: true },
+  robots: {
+    index: true,
+    follow: true,
+    googleBot: {
+      index: true,
+      follow: true,
+      "max-image-preview": "large",
+      "max-snippet": -1,
+      "max-video-preview": -1,
+    },
+  },
+  ...(googleVerification || bingVerification
+    ? {
+        verification: {
+          ...(googleVerification ? { google: googleVerification } : {}),
+          ...(bingVerification ? { other: { "msvalidate.01": bingVerification } } : {}),
+        },
+      }
+    : {}),
 };
+
 
 export const viewport: Viewport = {
   width: "device-width",
@@ -48,7 +93,7 @@ export const viewport: Viewport = {
   ],
 };
 
-const VALID_THEMES = new Set(["light", "dark", "system"]);
+const VALID_THEMES = new Set(["light", "dark", "midnight", "black", "graphite", "system"]);
 
 export default async function RootLayout({ children }: { children: React.ReactNode }) {
   const [user, cookieStore] = await Promise.all([getCurrentUser(), cookies()]);
@@ -60,8 +105,10 @@ export default async function RootLayout({ children }: { children: React.ReactNo
   const fontScale = user?.prefs.fontScale ?? Number(cookieStore.get("paceup_font_scale")?.value ?? 100);
   const reducedMotion =
     user?.prefs.reducedMotion ?? cookieStore.get("paceup_reduced_motion")?.value === "true";
+  const passcodeScopes = user?.passcodeScopes?.length ? user.passcodeScopes : ["app"];
+  const holdForPasscode = Boolean(user?.passcodeHash) && passcodeScopes.includes("app");
 
-  const themeClass = theme === "dark" ? "theme-dark" : theme === "light" ? "theme-light" : "theme-system";
+  const themeClass = `theme-${theme}`;
 
   const style = {
     "--primary": accent.hsl,
@@ -85,8 +132,14 @@ export default async function RootLayout({ children }: { children: React.ReactNo
       suppressHydrationWarning
     >
       <body className="min-h-dvh bg-background font-sans text-foreground antialiased">
-        {children}
-        <Toaster />
+        <JsonLd data={[organizationSchema(), websiteSchema()]} />
+        <ThemeProvider initialMode={theme as ThemeMode} initialAccent={accentId} authenticated={Boolean(user)}>
+          {children}
+          <Toaster />
+          <PwaRegister />
+          <AppBootSplash holdForUnlock={holdForPasscode} />
+          <NavigationLoader />
+        </ThemeProvider>
       </body>
     </html>
   );

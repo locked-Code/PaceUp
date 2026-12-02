@@ -10,6 +10,7 @@ import {
   Users,
 } from "lucide-react";
 import { getAdminOverview } from "@/server/services/admin";
+import { requireMonitor } from "@/server/admin-access";
 import { formatBytes, formatMoney, timeAgo } from "@/lib/utils";
 import { PageHeader, Stat, EmptyState } from "@/components/ui/empty-state";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -17,7 +18,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 
-export const metadata: Metadata = { title: "Admin overview" };
+export const metadata: Metadata = { title: "Dashboard" };
 
 const STATUS_VARIANT = {
   active: "success",
@@ -26,13 +27,14 @@ const STATUS_VARIANT = {
 } as const;
 
 export default async function AdminOverviewPage() {
+  await requireMonitor();
   const data = await getAdminOverview();
   const maxCountryUsers = Math.max(1, ...data.countries.map((row) => row.users));
 
   return (
     <div className="space-y-4">
       <PageHeader
-        title="Overview"
+        title="Dashboard"
         description="Aggregated counts only. Country rows are aggregates of member and project counts — no personal locations or addresses are stored or shown."
         actions={
           <Button asChild variant="outline">
@@ -95,10 +97,31 @@ export default async function AdminOverviewPage() {
       <div className="grid gap-4 lg:grid-cols-[1.2fr_1fr]">
         <Card>
           <CardHeader>
-            <CardTitle>Members by country — aggregated</CardTitle>
-            <CardDescription>Country-level counts only. This is not a live location map and never shows individuals.</CardDescription>
+            <CardTitle>Members by continent and country</CardTitle>
+            <CardDescription>
+              Country- and continent-level counts only. Test, QA and presence-probe accounts are excluded
+              {data.excludedTestAccounts > 0 ? ` (${data.excludedTestAccounts} hidden)` : ""}.
+            </CardDescription>
           </CardHeader>
-          <CardContent>
+          <CardContent className="space-y-4">
+            {data.continents.length > 0 && (
+              <div>
+                <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-[0.12em] text-muted-foreground">
+                  Continents
+                </p>
+                <div className="grid gap-1.5 sm:grid-cols-2">
+                  {data.continents.map((row) => (
+                    <div key={row.continent} className="flex items-center justify-between rounded-[4px] border border-border px-2 py-1 text-[12px]">
+                      <span className="font-medium">{row.continent}</span>
+                      <span className="text-muted-foreground">
+                        {row.users} member{row.users === 1 ? "" : "s"} · {row.projects} project{row.projects === 1 ? "" : "s"}
+                        {row.organizations ? ` · ${row.organizations} org${row.organizations === 1 ? "" : "s"}` : ""}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
             {data.countries.length === 0 ? (
               <EmptyState title="No country data yet" description="Members add their country in settings or onboarding." />
             ) : (
@@ -106,7 +129,9 @@ export default async function AdminOverviewPage() {
                 {data.countries.map((row) => (
                   <div key={row.country} className="space-y-1">
                     <div className="flex items-center justify-between text-[12px]">
-                      <span className="font-medium">{row.country}</span>
+                      <span className="font-medium">
+                        {row.country} <span className="font-normal text-muted-foreground">· {row.continent}</span>
+                      </span>
                       <span className="text-muted-foreground">
                         {row.users} member{row.users === 1 ? "" : "s"} · {row.projects} project{row.projects === 1 ? "" : "s"}
                       </span>

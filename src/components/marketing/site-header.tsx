@@ -7,16 +7,20 @@ import { Logo } from "@/components/brand/logo";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetTrigger, SheetTitle, SheetClose } from "@/components/ui/sheet";
 import { SiteThemeToggle } from "@/components/marketing/site-theme-toggle";
+import { CurrencySelect } from "@/components/currency/currency-select";
+import { PublicSearch } from "@/components/marketing/public-search";
+import type { PublicSearchEntry } from "@/lib/public-search";
 
 const NAV = [
   { href: "/#how", label: "How it works" },
   { href: "/#features", label: "Features" },
   { href: "/#ai", label: "AI" },
   { href: "/pricing", label: "Pricing" },
+  { href: "/about", label: "About" },
   { href: "/#faq", label: "FAQ" },
 ];
 
-export function SiteHeader({ user }: { user: { name: string } | null }) {
+export function SiteHeader({ user, searchIndex }: { user: { name: string } | null; searchIndex: PublicSearchEntry[] }) {
   const [open, setOpen] = React.useState(false);
 
   return (
@@ -38,11 +42,13 @@ export function SiteHeader({ user }: { user: { name: string } | null }) {
         </div>
 
         <div className="flex items-center gap-1.5">
+          <PublicSearch index={searchIndex} />
+          <CurrencySelect className="hidden sm:inline-flex" />
           <SiteThemeToggle className="hidden sm:inline-flex" />
           <div className="hidden items-center gap-1.5 sm:flex">
             {user ? (
               <Button asChild size="sm">
-                <Link href="/app">Open dashboard</Link>
+                <Link href="/app">Open console</Link>
               </Button>
             ) : (
               <>
@@ -82,7 +88,7 @@ export function SiteHeader({ user }: { user: { name: string } | null }) {
                 {user ? (
                   <SheetClose asChild>
                     <Button asChild>
-                      <Link href="/app">Open dashboard</Link>
+                      <Link href="/app">Open console</Link>
                     </Button>
                   </SheetClose>
                 ) : (
@@ -103,6 +109,10 @@ export function SiteHeader({ user }: { user: { name: string } | null }) {
                   </>
                 )}
                 <div className="mt-3 flex items-center justify-between rounded-[4px] border border-border px-3 py-2">
+                  <span className="text-xs text-muted-foreground">Currency</span>
+                  <CurrencySelect align="end" />
+                </div>
+                <div className="mt-2 flex items-center justify-between rounded-[4px] border border-border px-3 py-2">
                   <span className="text-xs text-muted-foreground">Appearance</span>
                   <SiteThemeToggle />
                 </div>

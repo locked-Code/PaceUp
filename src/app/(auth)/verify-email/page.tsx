@@ -17,13 +17,7 @@ export default async function VerifyEmailPage({
   const user = await getCurrentUser();
   if (!params.token && !user) redirect("/login");
 
-  const nextPath = user
-    ? !user.phoneVerified
-      ? "/verify-phone"
-      : !user.onboardingComplete
-        ? "/onboarding"
-        : "/app"
-    : "/login";
+  const nextPath = user ? (!user.onboardingComplete ? "/onboarding" : "/app") : "/login";
 
   return (
     <VerifyEmailContent

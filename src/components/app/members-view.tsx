@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import { useRouter } from "next/navigation";
-import { ShieldAlert, UserMinus, UserPlus, UserRoundCheck } from "lucide-react";
+import { ShieldAlert, UserPlus, UserRoundCheck } from "lucide-react";
 import { toast } from "sonner";
 import type { ProjectRole } from "@/lib/types";
 import type { ProjectBundle } from "@/server/services/projects";
@@ -14,7 +14,8 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Field } from "@/components/ui/alert";
 import { Input, Textarea } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
-import { UserAvatar } from "@/components/ui/avatar";
+import { PresenceAvatar } from "@/components/app/presence-avatar";
+import { usePresence } from "@/components/app/presence";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import {
   inviteMemberAction,
@@ -24,11 +25,13 @@ import {
   updateMemberAction,
 } from "@/server/actions/members";
 import { RoleBadge } from "@/components/app/status-badges";
+import { RemovalDialog } from "@/components/app/removal-dialog";
 
 type MemberRow = ProjectBundle["members"][number];
 
 export function MembersView({ bundle, currentUserId }: { bundle: ProjectBundle; currentUserId: string }) {
   const router = useRouter();
+  const { online } = usePresence();
   const { project, members, invitations, capabilities } = bundle;
   const [inviteOpen, setInviteOpen] = React.useState(false);
   const [email, setEmail] = React.useState("");
@@ -37,13 +40,13 @@ export function MembersView({ bundle, currentUserId }: { bundle: ProjectBundle; 
   const [busy, setBusy] = React.useState<string | null>(null);
   const [lookup, setLookup] = React.useState<string | null>(null);
   const [action, setAction] = React.useState<{ member: MemberRow; kind: "suspend" | "remove" } | null>(null);
-  const [reason, setReason] = React.useState("");
 
   const canInvite = capabilities.includes("members.invite");
   const canManage = capabilities.includes("members.manage");
   const canRoles = capabilities.includes("roles.manage");
 
   const active = members.filter((m) => m.status === "active");
+  const onlineCount = active.filter((m) => online.has(m.userId)).length;
   const suspended = members.filter((m) => m.status !== "active");
   const pending = invitations.filter((i) => i.status === "pending");
   const appeals = members.filter((m) => m.status !== "active" && m.appealStatus === "pending");
@@ -84,14 +87,10 @@ export function MembersView({ bundle, currentUserId }: { bundle: ProjectBundle; 
     }
   }
 
-  async function confirmAction() {
+  async function confirmAction(reasons: string[], note: string) {
     if (!action) return;
-    if (!reason.trim()) {
-      toast.error("A reason is required.");
-      return;
-    }
     setBusy(action.kind);
-    const result = await updateMemberAction(project.id, action.member.id, { action: action.kind, reason: reason.trim() });
+    const result = await updateMemberAction(project.id, action.member.id, { action: action.kind, reasons, note });
     setBusy(null);
     if (!result.ok) {
       toast.error(result.error);
@@ -99,7 +98,6 @@ export function MembersView({ bundle, currentUserId }: { bundle: ProjectBundle; 
     }
     toast.success(result.message ?? "Member updated.");
     setAction(null);
-    setReason("");
     router.refresh();
   }
 
@@ -142,7 +140,7 @@ export function MembersView({ bundle, currentUserId }: { bundle: ProjectBundle; 
         <div>
           <h2 className="text-[15px] font-semibold">Team</h2>
           <p className="text-[12px] text-muted-foreground">
-            {active.length} active · {pending.length} invited · {suspended.length} suspended or removed
+            {active.length} active · {onlineCount} online · {pending.length} invited · {suspended.length} suspended or removed
           </p>
         </div>
         {canInvite && (
@@ -186,7 +184,12 @@ export function MembersView({ bundle, currentUserId }: { bundle: ProjectBundle; 
             const canTouch = canManage && member.role !== "owner" && !isSelf;
             return (
               <li key={member.id} className="flex flex-wrap items-center gap-3 px-4 py-3">
-                <UserAvatar name={member.user?.name ?? "Member"} src={member.user?.avatarUrl} size={32} />
+                <PresenceAvatar
+                  userId={member.userId}
+                  name={member.user?.name ?? "Member"}
+                  src={member.user?.avatarUrl}
+                  size={32}
+                />
                 <div className="min-w-0 flex-1">
                   <p className="truncate text-[13px] font-medium">
                     {member.user?.name ?? "Member"} {isSelf && <span className="text-[10px] text-muted-foreground">(you)</span>}
@@ -340,30 +343,19 @@ export function MembersView({ bundle, currentUserId }: { bundle: ProjectBundle; 
         </DialogContent>
       </Dialog>
 
-      <Dialog open={Boolean(action)} onOpenChange={(open) => !open && setAction(null)}>
-        <DialogContent className="max-w-md">
-          <DialogHeader>
-            <DialogTitle>
-              {action?.kind === "suspend" ? "Suspend" : "Remove"} {action?.member.user?.name ?? "member"}?
-            </DialogTitle>
-            <DialogDescription>
-              A reason is required and is sent to the member with your name. Suspended members can appeal; removed
-              members must be re-invited. AI never makes this decision.
-            </DialogDescription>
-          </DialogHeader>
-          <Field label="Reason" required>
-            <Textarea value={reason} onChange={(e) => setReason(e.target.value)} rows={3} maxLength={1000} />
-          </Field>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setAction(null)} disabled={Boolean(busy)}>
-              Cancel
-            </Button>
-            <Button variant="destructive" onClick={confirmAction} loading={busy === action?.kind}>
-              <UserMinus /> {action?.kind === "suspend" ? "Suspend member" : "Remove member"}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <RemovalDialog
+        open={Boolean(action)}
+        onOpenChange={(open) => !open && setAction(null)}
+        title={`${action?.kind === "suspend" ? "Suspend" : "Remove"} ${action?.member.user?.name ?? "member"}?`}
+        description={
+          action?.kind === "suspend"
+            ? "Suspended members lose access until restored and can appeal. Choose at least one reason and explain it."
+            : "Removed members lose access to this project until re-invited. Their work history stays on their account and portfolio."
+        }
+        actionLabel={action?.kind === "suspend" ? "Suspend member" : "Remove member"}
+        busy={busy === action?.kind}
+        onConfirm={confirmAction}
+      />
     </div>
   );
 }

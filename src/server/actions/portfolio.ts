@@ -8,6 +8,7 @@ import { runAction, parseWithFields } from "@/server/action-utils";
 import {
   createPortfolioShare,
   createRecommendation,
+  recommendTeam,
   requestPortfolioAccess,
   respondPortfolioAccessRequest,
   revokePortfolioShare,
@@ -17,8 +18,11 @@ import type { Recommendation } from "@/lib/types";
 
 const shareSchema = z.object({
   label: z.string().trim().max(80).optional(),
+  scope: z.enum(["user", "team", "organization"]).default("user"),
+  scopeId: z.string().min(1).nullable().optional(),
   requiresAuth: z.boolean(),
   includeContact: z.boolean(),
+  includeDepartures: z.boolean().default(false),
   expiresInDays: z.number().int().min(0).max(365).nullable().optional(),
   hiddenProjectIds: z.array(z.string()).max(200),
 });
@@ -29,8 +33,11 @@ export async function createPortfolioShareAction(input: unknown): Promise<Action
     const data = parseWithFields(shareSchema, input);
     const created = await createPortfolioShare(user, {
       label: data.label ?? "Portfolio link",
+      scope: data.scope ?? "user",
+      scopeId: data.scopeId ?? null,
       requiresAuth: data.requiresAuth,
       includeContact: data.includeContact,
+      includeDepartures: data.includeDepartures ?? false,
       expiresInDays: data.expiresInDays ?? null,
       hiddenProjectIds: data.hiddenProjectIds,
     });
@@ -80,17 +87,38 @@ export async function createRecommendationAction(input: unknown): Promise<Action
   return runAction(async () => {
     const user = await requireUser();
     const data = parseWithFields(
-      z.object({
-        projectId: z.string().min(1),
-        toUserId: z.string().min(1),
-        message: z.string().trim().min(20).max(1000),
-        tags: z.array(z.string().trim().max(40)).max(6).default([]),
-      }),
+      z
+        .object({
+          projectId: z.string().min(1).nullable().optional(),
+          orgId: z.string().min(1).nullable().optional(),
+          toUserId: z.string().min(1),
+          message: z.string().trim().min(20).max(1000),
+          tags: z.array(z.string().trim().max(40)).max(6).default([]),
+        })
+        .refine((value) => Boolean(value.projectId || value.orgId), "Choose a shared project or organization."),
       input
     );
     const recommendation = await createRecommendation(user, data);
     revalidatePath(`/app/profile/${data.toUserId}`);
     revalidatePath("/app/portfolio");
     return ok(recommendation, "Recommendation posted.");
+  });
+}
+
+export async function recommendTeamAction(input: unknown): Promise<ActionResult<Recommendation>> {
+  return runAction(async () => {
+    const user = await requireUser();
+    const data = parseWithFields(
+      z.object({
+        projectId: z.string().min(1),
+        teamId: z.string().min(1),
+        message: z.string().trim().min(20).max(1000),
+        tags: z.array(z.string().trim().max(40)).max(6).default([]),
+      }),
+      input
+    );
+    const recommendation = await recommendTeam(user, data);
+    revalidatePath("/app/portfolio");
+    return ok(recommendation, "Team recommendation posted.");
   });
 }

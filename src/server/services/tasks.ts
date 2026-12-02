@@ -1,11 +1,11 @@
 import type { z } from "zod";
 import { getStore } from "@/lib/db";
 import { AppError } from "@/lib/errors";
-import { capabilitiesFor } from "@/lib/permissions";
+import { capabilitiesForMember } from "@/lib/permissions";
 import { emitToProject } from "@/lib/realtime";
 import { notify } from "@/lib/notify";
-import { findAssigneeConflicts, taskProgress, validateTaskSchedule } from "@/lib/scheduling";
-import { nowIso } from "@/lib/utils";
+import { findAssigneeConflicts, taskProgress, toIsoStamp, validateTaskSchedule } from "@/lib/scheduling";
+import { nowIso, formatDateTime } from "@/lib/utils";
 import type {
   Batch,
   Comment,
@@ -46,8 +46,33 @@ async function assertTaskCapacity(project: Project): Promise<void> {
   assertTaskLimit(ctx, count.length);
 }
 
+function taskWindow(input: TaskInput) {
+  return {
+    startDate: toIsoStamp(input.startDate, input.startTime),
+    dueDate: toIsoStamp(input.dueDate, input.dueTime),
+  };
+}
+
+/** Work can only happen inside the task window: not before start, not after expiry. */
+export function assertTaskOpen(task: Pick<Task, "startDate" | "dueDate" | "status">): void {
+  if (task.status === "approved" || task.status === "cancelled") return;
+  const now = Date.now();
+  const start = new Date(task.startDate).getTime();
+  const end = new Date(task.dueDate).getTime();
+  if (!Number.isNaN(start) && now < start) {
+    throw new AppError(`This task opens ${formatDateTime(task.startDate)}.`, { status: 409, code: "task_not_started" });
+  }
+  if (!Number.isNaN(end) && now > end) {
+    throw new AppError(`This task expired ${formatDateTime(task.dueDate)} — it can no longer be worked on. Ask the creator for more time.`, {
+      status: 409,
+      code: "task_expired",
+    });
+  }
+}
+
 async function loadContainers(project: Project, input: TaskInput) {
   const db = getStore();
+  const window = taskWindow(input);
   const [phase, batch] = await Promise.all([
     db.collection<Phase>("phases").get(input.phaseId),
     db.collection<Batch>("batches").get(input.batchId),
@@ -56,13 +81,13 @@ async function loadContainers(project: Project, input: TaskInput) {
   if (!batch || batch.projectId !== project.id) throw new AppError("Batch not found in this project.", { status: 422 });
   if (batch.phaseId !== phase.id) throw new AppError("The chosen batch does not belong to the chosen phase.", { status: 422 });
   const scheduleError = validateTaskSchedule(
-    { startDate: input.startDate, endDate: input.dueDate },
+    { startDate: window.startDate, endDate: window.dueDate },
     { startDate: batch.startDate, endDate: batch.endDate },
     { startDate: phase.startDate, endDate: phase.endDate },
     { startDate: project.startDate, endDate: project.endDate }
   );
   if (scheduleError) throw new AppError(scheduleError, { status: 422 });
-  return { phase, batch };
+  return { phase, batch, window };
 }
 
 async function assertAssignees(projectId: string, assigneeIds: string[]): Promise<void> {
@@ -88,7 +113,7 @@ async function assertDependencies(projectId: string, ids: string[], selfId?: str
 async function conflictsFor(projectId: string, candidate: Task) {
   const tasks = await getStore().collection<Task>("tasks").find({ where: { projectId } });
   const conflicting = findAssigneeConflicts(
-    { id: candidate.id, startDate: candidate.startDate, endDate: candidate.dueDate, assigneeIds: candidate.assigneeIds },
+    { id: candidate.id, startDate: candidate.startDate, endDate: candidate.dueDate, assigneeIds: candidate.assigneeIds, parallel: candidate.parallel },
     tasks
   );
   const users = await getStore().collection<User>("users").find();
@@ -111,7 +136,7 @@ export async function createTask(
 ): Promise<{ task: Task; conflicts: TaskConflict[] }> {
   const { project } = await requireProjectAccess(projectId, user, "task.create");
   await assertTaskCapacity(project);
-  await loadContainers(project, input);
+  const { window } = await loadContainers(project, input);
   await assertAssignees(projectId, input.assigneeIds);
   await assertDependencies(projectId, input.dependencies);
 
@@ -126,13 +151,14 @@ export async function createTask(
     acceptanceCriteria: input.acceptanceCriteria,
     priority: input.priority,
     status: "backlog",
-    startDate: `${input.startDate}T00:00:00.000Z`,
-    dueDate: `${input.dueDate}T00:00:00.000Z`,
+    startDate: window.startDate,
+    dueDate: window.dueDate,
     estimateHours: input.estimateHours ?? null,
     dependencies: input.dependencies,
     assigneeIds: input.assigneeIds,
     checklist: input.checklist,
     attachmentIds: input.attachmentIds,
+    parallel: input.parallel,
     createdBy: user.id,
     blockedReason: null,
     submission: null,
@@ -188,14 +214,14 @@ export async function updateTask(
       status: 409,
     });
   }
-  const caps = capabilitiesFor(membership.role, membership.status);
+  const caps = capabilitiesForMember(membership);
   if (membership.role === "contributor" && !existing.assigneeIds.includes(user.id)) {
     throw new AppError("You can only edit tasks assigned to you.", { status: 403 });
   }
   if (!caps.has("task.assign") && input.assigneeIds.join(",") !== existing.assigneeIds.join(",")) {
     throw new AppError("Your role cannot change task assignees.", { status: 403 });
   }
-  await loadContainers(project, input);
+  const { window } = await loadContainers(project, input);
   await assertAssignees(projectId, input.assigneeIds);
   await assertDependencies(projectId, input.dependencies, taskId);
 
@@ -206,13 +232,14 @@ export async function updateTask(
     description: input.description,
     acceptanceCriteria: input.acceptanceCriteria,
     priority: input.priority,
-    startDate: `${input.startDate}T00:00:00.000Z`,
-    dueDate: `${input.dueDate}T00:00:00.000Z`,
+    startDate: window.startDate,
+    dueDate: window.dueDate,
     estimateHours: input.estimateHours ?? null,
     dependencies: input.dependencies,
     assigneeIds: input.assigneeIds,
     checklist: input.checklist,
     attachmentIds: input.attachmentIds,
+    parallel: input.parallel,
     progress: taskProgress({ status: existing.status, checklist: input.checklist }),
     updatedAt: nowIso(),
   }))!;
@@ -258,7 +285,7 @@ export async function setTaskStatus(
   if (!task || task.projectId !== projectId) throw new AppError("Task not found.", { status: 404 });
   if (task.status === "approved") throw new AppError("Approved tasks are locked.", { status: 409 });
 
-  const caps = capabilitiesFor(membership.role, membership.status);
+  const caps = capabilitiesForMember(membership);
   const isAssignee = task.assigneeIds.includes(user.id);
   if (membership.role === "contributor" && !isAssignee) {
     throw new AppError("You can only update tasks assigned to you.", { status: 403 });
@@ -269,6 +296,7 @@ export async function setTaskStatus(
   if (status === "blocked" && !reason?.trim()) {
     throw new AppError("Explain what is blocking the task.", { status: 422 });
   }
+  if (status === "ready" || status === "in_progress") assertTaskOpen(task);
 
   const updated = (await db.collection<Task>("tasks").update(taskId, {
     status,
@@ -324,10 +352,11 @@ export async function submitTask(user: User, projectId: string, taskId: string, 
   if (task.status === "approved") throw new AppError("This task is already approved.", { status: 409 });
   if (task.status === "submitted") throw new AppError("This task is already awaiting review.", { status: 409 });
   const isAssignee = task.assigneeIds.includes(user.id);
-  const caps = capabilitiesFor(membership.role, membership.status);
+  const caps = capabilitiesForMember(membership);
   if (!isAssignee && !caps.has("task.assign")) {
     throw new AppError("Only an assignee or a lead can submit this task.", { status: 403 });
   }
+  assertTaskOpen(task);
   if (input.evidenceResourceIds.length) {
     const resources = await db.collection("resources").find({ where: { projectId } });
     const ids = new Set(resources.map((r) => (r as { id: string }).id));
@@ -511,4 +540,148 @@ export async function deleteTask(user: User, projectId: string, taskId: string):
     targetId: taskId,
   });
   emitToProject(projectId, "task.deleted", { id: taskId });
+}
+
+export async function requestTaskExtension(
+  user: User,
+  projectId: string,
+  taskId: string,
+  input: { dueDate: string; dueTime?: string; reason: string }
+): Promise<Task> {
+  const { project } = await requireProjectAccess(projectId, user, "task.edit");
+  const db = getStore();
+  const task = await db.collection<Task>("tasks").get(taskId);
+  if (!task || task.projectId !== projectId) throw new AppError("Task not found.", { status: 404 });
+  if (task.status === "approved" || task.status === "cancelled") {
+    throw new AppError("Closed tasks cannot request more time.", { status: 409 });
+  }
+  if (!task.assigneeIds.includes(user.id)) {
+    throw new AppError("Only an assignee can request more time for this task.", { status: 403 });
+  }
+  const reason = input.reason.trim();
+  if (reason.length < 5) throw new AppError("Explain why you need more time.", { status: 422 });
+  const wanted = toIsoStamp(input.dueDate, input.dueTime ?? "23:59");
+  if (wanted <= task.startDate) throw new AppError("The requested deadline must be after the task start.", { status: 422 });
+
+  const updated = (await db.collection<Task>("tasks").update(taskId, {
+    extensionRequest: {
+      requestedBy: user.id,
+      requestedByName: user.name,
+      dueDate: wanted,
+      reason,
+      at: nowIso(),
+    },
+    updatedAt: nowIso(),
+  }))!;
+
+  const [phase, batch] = await Promise.all([
+    db.collection<Phase>("phases").get(task.phaseId),
+    db.collection<Batch>("batches").get(task.batchId),
+  ]);
+  const approvers = new Set(
+    [task.createdBy, phase?.responsibleId ?? project.ownerId, batch?.responsibleId ?? null].filter(
+      (id): id is string => Boolean(id)
+    )
+  );
+  for (const approver of approvers) {
+    if (approver === user.id) continue;
+    await notify({
+      userId: approver,
+      type: "deadline",
+      title: "Extension requested",
+      body: `${user.name} asked for more time on “${task.title}” until ${formatDateTime(wanted)}: ${reason.slice(0, 160)}`,
+      projectId,
+      taskId,
+      actorId: user.id,
+      href: `/app/projects/${projectId}?task=${taskId}`,
+      dedupeKey: `ext-req:${taskId}:${user.id}:${wanted}`,
+    });
+  }
+  await logActivity({
+    projectId,
+    actor: user,
+    type: "task.extension_requested",
+    summary: `${user.name} requested more time for “${task.title}” until ${formatDateTime(wanted)}.`,
+    targetType: "task",
+    targetId: taskId,
+  });
+  emitToProject(projectId, "task", updated);
+  return updated;
+}
+
+export async function extendTaskDeadline(
+  user: User,
+  projectId: string,
+  taskId: string,
+  input: { dueDate: string; dueTime?: string; reason: string }
+): Promise<Task> {
+  const { project, membership } = await requireProjectAccess(projectId, user, "task.edit");
+  const db = getStore();
+  const task = await db.collection<Task>("tasks").get(taskId);
+  if (!task || task.projectId !== projectId) throw new AppError("Task not found.", { status: 404 });
+  if (task.status === "approved") throw new AppError("Approved tasks are locked as history.", { status: 409 });
+  const caps = capabilitiesForMember(membership);
+  if (membership.role === "contributor" && !task.assigneeIds.includes(user.id)) {
+    throw new AppError("You can only extend tasks assigned to you.", { status: 403 });
+  }
+  if (!task.assigneeIds.includes(user.id) && !caps.has("task.assign")) {
+    throw new AppError("Only an assignee or a lead can extend this deadline.", { status: 403 });
+  }
+  const reason = input.reason.trim();
+  if (reason.length < 5) throw new AppError("Explain why the deadline moves.", { status: 422 });
+  const newDue = toIsoStamp(input.dueDate, input.dueTime ?? "23:59");
+  if (newDue <= task.startDate) throw new AppError("The new deadline must be after the task start date.", { status: 422 });
+
+  const batch = await db.collection<Batch>("batches").get(task.batchId);
+  const phase = await db.collection<Phase>("phases").get(task.phaseId);
+  if (!batch || !phase) throw new AppError("The task's batch or phase no longer exists.", { status: 409 });
+  const problem = validateTaskSchedule(
+    { startDate: task.startDate, endDate: newDue },
+    batch,
+    phase,
+    project
+  );
+  if (problem) throw new AppError(problem, { status: 422 });
+
+  const extensions = [
+    ...(task.extensions ?? []),
+    { extendedBy: user.id, from: task.dueDate, to: newDue, reason, at: nowIso() },
+  ].slice(-20);
+  const updated = (await db.collection<Task>("tasks").update(taskId, {
+    dueDate: newDue,
+    extensions,
+    extensionRequest: null,
+    expiryNotifiedAt: null,
+    updatedAt: nowIso(),
+  }))!;
+  for (const assignee of task.assigneeIds) {
+    await notify({
+      userId: assignee,
+      type: "deadline",
+      title: "A deadline moved",
+      body: `${user.name} moved “${task.title}” to ${formatDateTime(newDue)}. Reason: ${reason.slice(0, 160)}`,
+      projectId,
+      taskId,
+      actorId: user.id,
+      href: `/app/projects/${projectId}?task=${taskId}`,
+      dedupeKey: `extension:${taskId}:${updated.updatedAt}`,
+    });
+  }
+  await logAudit({
+    actor: user,
+    action: "task.extend_deadline",
+    targetType: "task",
+    targetId: taskId,
+    meta: { projectId, from: task.dueDate, to: newDue, reason },
+  });
+  await logActivity({
+    projectId,
+    actor: user,
+    type: "task.extended",
+    summary: `${user.name} moved “${task.title}” to ${formatDateTime(newDue)}: ${reason.slice(0, 100)}`,
+    targetType: "task",
+    targetId: taskId,
+  });
+  emitToProject(projectId, "task", updated);
+  return updated;
 }

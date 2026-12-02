@@ -11,8 +11,9 @@ export interface BaseDoc {
 
 export type UserRole = "user" | "admin";
 export type AccountStatus = "active" | "suspended" | "deleted";
-export type ThemeMode = "light" | "dark" | "system";
+export type ThemeMode = "light" | "dark" | "midnight" | "black" | "graphite" | "system";
 export type ProfileVisibility = "public" | "members" | "private";
+export type PasscodeScope = "app" | "billing" | "billingActions" | "tasks" | "projects";
 
 export interface UserPreferences {
   theme: ThemeMode;
@@ -32,6 +33,19 @@ export interface User extends BaseDoc {
   phone?: string | null;
   phoneVerified: boolean;
   emailVerified: boolean;
+  passcodeHash?: string | null;
+  passcodeSetAt?: ISO | null;
+  passcodeScopes?: PasscodeScope[] | null;
+  signupDeviceId?: string | null;
+  orgId?: ID | null;
+  orgRole?: "owner" | "admin" | "supervisor" | "member" | null;
+  referralCode?: string | null;
+  referredBy?: ID | null;
+  referralDaysEarned?: number;
+  referralDaysAvailable?: number;
+  tester?: boolean;
+  testerInviteId?: ID | null;
+  policyAcceptances?: Record<string, ISO>;
   country?: string | null;
   timezone: string;
   profession?: string | null;
@@ -56,6 +70,121 @@ export interface User extends BaseDoc {
 
 /* ------------------------------ Projects -------------------------------- */
 
+export type OrganizationPlan = "personal" | "team" | "enterprise" | "organization";
+
+export interface Organization extends BaseDoc {
+  name: string;
+  slug: string;
+  ownerId: ID;
+  plan: OrganizationPlan;
+  memberIds: ID[];
+  logoDataUrl?: string | null;
+  status?: "pending" | "active" | "suspended";
+  billingEmail?: string | null;
+  seatLimit?: number;
+  usedSeats?: number;
+  storageMb?: number;
+  aiPerMonth?: number;
+  projectsIncluded?: number;
+  priceMonthlyCents?: number;
+  joinCode?: string | null;
+  joinCodeExpiresAt?: ISO | null;
+  verifiedDomain?: string | null;
+  matricules?: string[];
+  labels?: { member: string; supervisor: string; teamLead: string; project: string };
+  supervisorIds?: ID[];
+  subscriptionId?: ID | null;
+  nextInvoiceAt?: ISO | null;
+  featureOverrides?: Partial<PlanEntitlements>;
+}
+
+export interface OrganizationMember extends BaseDoc {
+  orgId: ID;
+  userId: ID;
+  role: "owner" | "admin" | "supervisor" | "member";
+  title?: string | null;
+  status: "active" | "invited" | "removed";
+  removalReasons?: string[];
+  invitedBy?: ID | null;
+  joinedAt: ISO;
+}
+
+export interface JoinCode extends BaseDoc {
+  scope: "project" | "organization" | "admin";
+  targetId: ID;
+  codeHash: string;
+  codePreview: string;
+  createdBy: ID;
+  expiresAt: ISO;
+  usedAt?: ISO | null;
+  usedBy?: ID | null;
+  maxUses: number;
+  uses: number;
+  active: boolean;
+}
+
+export interface Team extends BaseDoc {
+  projectId: ID;
+  parentTeamId?: ID | null;
+  name: string;
+  description?: string;
+  leadId?: ID | null;
+  minMembers: number;
+  maxMembers: number;
+  color: string;
+  tags: string[];
+  order: number;
+  createdBy: ID;
+}
+
+export interface TeamMember extends BaseDoc {
+  projectId: ID;
+  teamId: ID;
+  userId: ID;
+  isLead: boolean;
+}
+
+export interface DiscussionPost extends BaseDoc {
+  projectId: ID;
+  authorId: ID;
+  parentId?: ID | null;
+  kind: "comment" | "decision" | "objection";
+  title?: string | null;
+  body: string;
+  reasonType?: "scope" | "budget" | "timeline" | "quality" | "risk" | "other" | null;
+  status: "open" | "resolved" | "dismissed";
+  resolvedBy?: ID | null;
+  resolvedAt?: ISO | null;
+  resolution?: string | null;
+}
+
+export interface CanvasNode {
+  id: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  label: string;
+  shape: "box" | "circle" | "diamond" | "note";
+  color: string;
+}
+
+export interface CanvasEdge {
+  id: string;
+  from: string;
+  to: string;
+  label?: string;
+  dashed?: boolean;
+}
+
+export interface ProjectCanvas extends BaseDoc {
+  projectId: ID;
+  nodes: CanvasNode[];
+  edges: CanvasEdge[];
+  version: number;
+  updatedBy: ID;
+}
+
 export type ProjectStatus =
   | "draft"
   | "planned"
@@ -67,9 +196,11 @@ export type ProjectStatus =
 
 export type ProjectPriority = "low" | "medium" | "high" | "critical";
 export type ProjectVisibility = "private" | "members" | "public";
+export type Methodology = "waterfall" | "spiral" | "agile" | "kanban" | "hybrid";
 
 export interface Project extends BaseDoc {
   ownerId: ID;
+  orgId?: ID | null;
   title: string;
   description: string;
   overviewHtml?: string;
@@ -88,8 +219,13 @@ export interface Project extends BaseDoc {
   budgetCents?: number | null;
   currency: string;
   coverUrl?: string | null;
+  logoDataUrl?: string | null;
   timezone: string;
   accentColor: string;
+  methodology?: Methodology;
+  joinToken?: string | null;
+  joinEnabled?: boolean;
+  joinRole?: ProjectRole;
   status: ProjectStatus;
   hierarchyLabels: { level1: string; level2: string };
   allowParallelPhases: boolean;
@@ -98,6 +234,8 @@ export interface Project extends BaseDoc {
   completedAt?: ISO | null;
   memberCount: number;
   archivedAt?: ISO | null;
+  passcodeHash?: string | null;
+  passcodeSetAt?: ISO | null;
 }
 
 export type ProjectRole =
@@ -114,10 +252,16 @@ export interface ProjectMember extends BaseDoc {
   projectId: ID;
   userId: ID;
   role: ProjectRole;
+  jobTitle?: string | null;
+  teamId?: ID | null;
+  assistantForId?: ID | null;
+  assistantCapabilities?: string[];
+  assistantExpiresAt?: ISO | null;
   status: MembershipStatus;
   invitedBy?: ID | null;
   joinedAt: ISO;
   reason?: string | null;
+  removalReasons?: string[];
   suspendedAt?: ISO | null;
   removedAt?: ISO | null;
   appealStatus?: "none" | "pending" | "accepted" | "rejected";
@@ -156,6 +300,9 @@ export interface Phase extends BaseDoc {
   links: string[];
   responsibleId?: ID | null;
   order: number;
+  /** Explicit opt-in to overlap sibling phases in the organogram. */
+  parallel?: boolean;
+  expiryNotifiedAt?: ISO | null;
 }
 
 export interface Batch extends BaseDoc {
@@ -172,6 +319,9 @@ export interface Batch extends BaseDoc {
   links: string[];
   responsibleId?: ID | null;
   order: number;
+  /** Explicit opt-in to overlap sibling batches inside the phase. */
+  parallel?: boolean;
+  expiryNotifiedAt?: ISO | null;
 }
 
 export type TaskStatus =
@@ -229,6 +379,20 @@ export interface Task extends BaseDoc {
   reviewHistory: TaskReview[];
   completedAt?: ISO | null;
   progress: number;
+  order?: number;
+  /** Task may run alongside other work assigned to the same people without a clash warning. */
+  parallel?: boolean;
+  /** Set the first time the overdue sweep reports this task; prevents repeat alerts. */
+  expiryNotifiedAt?: ISO | null;
+  /** Pending ask from an assignee; the creator or leader approves by moving the deadline. */
+  extensionRequest?: {
+    requestedBy: ID;
+    requestedByName: string;
+    dueDate: ISO;
+    reason: string;
+    at: ISO;
+  } | null;
+  extensions?: { extendedBy: ID; from: ISO; to: ISO; reason: string; at: ISO }[];
 }
 
 export interface Comment extends BaseDoc {
@@ -272,7 +436,10 @@ export type NotificationType =
   | "portfolio_access"
   | "system"
   | "mention"
-  | "poll";
+  | "poll"
+  | "team"
+  | "discussion"
+  | "deadline";
 
 export interface Notification extends BaseDoc {
   userId: ID;
@@ -288,6 +455,17 @@ export interface Notification extends BaseDoc {
   dedupeKey?: string | null;
   readAt?: ISO | null;
   dismissedAt?: ISO | null;
+}
+
+/** Private, per-device to-do. Never shared with projects or teammates. */
+export interface PersonalTodo extends BaseDoc {
+  userId: ID;
+  title: string;
+  links: string[];
+  startDate: ISO;
+  dueDate?: ISO | null;
+  done: boolean;
+  completedAt?: ISO | null;
 }
 
 export interface ActivityEvent extends BaseDoc {
@@ -322,14 +500,14 @@ export interface Resource extends BaseDoc {
   sizeBytes: number;
   url: string;
   publicId?: string | null;
-  provider: "local" | "cloudinary" | "external";
+  provider: "local" | "r2" | "external";
   visibility: ResourceVisibility;
   uploadedAt: ISO;
 }
 
 /* ------------------------------- Billing --------------------------------- */
 
-export type PlanSlug = "free" | "premium";
+export type PlanSlug = "free" | "pro" | "premium" | "max" | "crown";
 export type BillingInterval = "monthly" | "annual";
 
 export interface PlanEntitlements {
@@ -342,6 +520,15 @@ export interface PlanEntitlements {
   customBranding: boolean;
   prioritySupport: boolean;
   portfolio: boolean;
+  teamPortfolio: boolean;
+  subteams: boolean;
+  assistants: boolean;
+  orgChart: boolean;
+  canvas: boolean;
+  methodologies: boolean;
+  qrJoin: boolean;
+  adsFree: boolean;
+  messaging: boolean;
 }
 
 export interface PlanLimits {
@@ -350,6 +537,22 @@ export interface PlanLimits {
   tasksPerProject: number;
   aiRequestsPerMonth: number;
   storageMb: number;
+  teamsPerProject: number;
+}
+
+export interface OrganizationPricing {
+  baseMonthlyCents: number;
+  includedSeats: number;
+  includedProjects: number;
+  includedStorageMb: number;
+  includedAi: number;
+  perSeatCents: number;
+  per500ProjectsCents: number;
+  perGbCents: number;
+  per1000AiCents: number;
+  volumeDiscount10SeatsPct: number;
+  volumeDiscount25SeatsPct: number;
+  minimumGrossMarginPct: number;
 }
 
 export interface Plan extends BaseDoc {
@@ -366,6 +569,9 @@ export interface Plan extends BaseDoc {
   active: boolean;
   order: number;
   isPremium: boolean;
+  kind?: "trial" | "standard" | "organization";
+  seedVersion?: number;
+  organizationPricing?: OrganizationPricing | null;
 }
 
 export interface CostAssumptions {
@@ -431,6 +637,11 @@ export interface Subscription extends BaseDoc {
   trialEndsAt?: ISO | null;
   provider?: string | null;
   lastPaymentId?: ID | null;
+  orgId?: ID | null;
+  seats?: number;
+  creditDays?: number;
+  graceEndsAt?: ISO | null;
+  endedAt?: ISO | null;
 }
 
 export type InvoiceStatus = "open" | "paid" | "void" | "refunded";
@@ -457,14 +668,15 @@ export interface Invoice extends BaseDoc {
 }
 
 export type PaymentStatus = "pending" | "succeeded" | "failed" | "refunded";
-export type PaymentProviderName = "demo" | "flutterwave" | "paddle" | "fastspring";
+export type PaymentProviderName = "demo" | "flutterwave";
+export type PaymentMethod = "card" | "mobile_money" | "bank_transfer" | "ussd";
 
 export interface Payment extends BaseDoc {
   userId: ID;
   invoiceId: ID;
   provider: PaymentProviderName;
   providerRef?: string | null;
-  kind: "subscription" | "storage" | "capacity" | "ai";
+  kind: "subscription" | "storage" | "capacity" | "ai" | "organization";
   targetId: string;
   interval?: BillingInterval | null;
   amountCents: number;
@@ -474,6 +686,13 @@ export interface Payment extends BaseDoc {
   failureReason?: string | null;
   verifiedAt?: ISO | null;
   metadata?: Record<string, unknown>;
+  method?: PaymentMethod | null;
+  baseCents?: number;
+  feeCents?: number;
+  netCents?: number;
+  refundedCents?: number;
+  refundedAt?: ISO | null;
+  refundReason?: string | null;
 }
 
 export interface WebhookEvent extends BaseDoc {
@@ -520,17 +739,23 @@ export interface Vote extends BaseDoc {
 }
 
 export interface Recommendation extends BaseDoc {
-  projectId: ID;
+  projectId: ID | null;
+  orgId?: ID | null;
   fromUserId: ID;
-  toUserId: ID;
+  toUserId?: ID | null;
+  teamId?: ID | null;
   message: string;
   tags: string[];
 }
 
 /* ----------------------------- Portfolio -------------------------------- */
 
+export type PortfolioScope = "user" | "team" | "organization";
+
 export interface PortfolioShare extends BaseDoc {
   userId: ID;
+  scope?: PortfolioScope;
+  scopeId?: ID | null;
   tokenHash: string;
   tokenPreview: string;
   label: string;
@@ -540,7 +765,32 @@ export interface PortfolioShare extends BaseDoc {
   revokedAt?: ISO | null;
   views: number;
   includeContact: boolean;
+  includeDepartures?: boolean;
   hiddenProjectIds: ID[];
+}
+
+export interface MembershipEvent extends BaseDoc {
+  scope: "project" | "team" | "organization";
+  action: "suspend" | "remove";
+  actorId: ID;
+  subjectUserId: ID;
+  projectId?: ID | null;
+  teamId?: ID | null;
+  orgId?: ID | null;
+  scopeName: string;
+  role?: string | null;
+  reasons: string[];
+  note: string;
+}
+
+export interface TesterInvite extends BaseDoc {
+  codeHash: string;
+  codePreview: string;
+  createdBy: ID;
+  emailHint?: string | null;
+  usedBy?: ID | null;
+  usedAt?: ISO | null;
+  revokedAt?: ISO | null;
 }
 
 export interface PortfolioAccessRequest extends BaseDoc {
@@ -565,6 +815,84 @@ export interface SupportTicket extends BaseDoc {
   replies: { authorId: ID; authorName: string; body: string; at: ISO }[];
 }
 
+/* ------------------------- Feedback & surveys --------------------------- */
+
+export type FeedbackKind = "feedback" | "feature_request";
+
+export type FeedbackStatus =
+  | "received"
+  | "in_consideration"
+  | "thinking"
+  | "in_progress"
+  | "done"
+  | "canceled";
+
+export interface FeedbackAnswer {
+  question: string;
+  answer: string;
+}
+
+export interface FeedbackEntry extends BaseDoc {
+  userId?: ID | null;
+  name: string;
+  email: string;
+  kind: FeedbackKind;
+  /** 1–5 stars, or null when the member skipped the rating. */
+  rating: number | null;
+  answers: FeedbackAnswer[];
+  message: string;
+  status: FeedbackStatus;
+  adminNote?: string | null;
+  acknowledgedAt?: ISO | null;
+  acknowledgedBy?: ID | null;
+  resolvedAt?: ISO | null;
+}
+
+/* ---------------------------- Questionnaires ---------------------------- */
+
+export type QuestionnaireScope = "platform" | "organization" | "project";
+export type QuestionnaireStatus = "draft" | "open" | "closed";
+export type QuestionnaireQuestionType = "short_text" | "long_text" | "single_choice" | "rating";
+
+export interface QuestionnaireQuestion {
+  id: string;
+  prompt: string;
+  type: QuestionnaireQuestionType;
+  options: string[];
+  required: boolean;
+}
+
+export interface Questionnaire extends BaseDoc {
+  scope: QuestionnaireScope;
+  orgId?: ID | null;
+  projectId?: ID | null;
+  createdBy: ID;
+  title: string;
+  description: string;
+  questions: QuestionnaireQuestion[];
+  status: QuestionnaireStatus;
+  closesAt?: ISO | null;
+  anonymous: boolean;
+}
+
+export interface QuestionnaireAnswer {
+  questionId: ID;
+  prompt: string;
+  type: QuestionnaireQuestionType;
+  value: string;
+}
+
+export interface QuestionnaireResponse extends BaseDoc {
+  questionnaireId: ID;
+  scope: QuestionnaireScope;
+  orgId?: ID | null;
+  projectId?: ID | null;
+  userId: ID;
+  answers: QuestionnaireAnswer[];
+}
+
+
+
 /* ------------------------------ Platform -------------------------------- */
 
 export interface AuditLog extends BaseDoc {
@@ -575,6 +903,38 @@ export interface AuditLog extends BaseDoc {
   targetId?: ID | null;
   meta?: Record<string, unknown>;
   ip?: string | null;
+}
+
+export type AppLogCategory =
+  | "click"
+  | "navigation"
+  | "upload"
+  | "download"
+  | "payment"
+  | "security"
+  | "offline"
+  | "sync"
+  | "system";
+
+export type AppLogStatus = "info" | "started" | "queued" | "success" | "failed";
+
+export interface AppLog extends BaseDoc {
+  userId: ID;
+  userEmail: string | null;
+  category: AppLogCategory;
+  action: string;
+  status: AppLogStatus;
+  summary: string;
+  path: string | null;
+  meta: Record<string, unknown>;
+}
+
+export interface FxRateCache extends BaseDoc {
+  base: "USD";
+  rates: Record<string, number>;
+  provider: string;
+  providerUpdatedAt: string | null;
+  fetchedAt: ISO;
 }
 
 export interface AiUsage extends BaseDoc {
@@ -599,7 +959,25 @@ export interface PlatformSettings extends BaseDoc {
   aiEnabled: boolean;
   maintenanceMode: boolean;
   announcement?: string | null;
+  sponsorEnabled?: boolean;
+  sponsorLabel?: string;
+  sponsorTitle?: string;
+  sponsorBody?: string;
+  sponsorHref?: string;
+  sponsorImageUrl?: string | null;
+  trackingAllowlist?: string[];
   updatedBy?: ID | null;
+  trialDays?: number;
+  trialMaxProjects?: number;
+  refundWindowDays?: number;
+  revenueReservePct?: number;
+  cardFeePct?: number;
+  mobileMoneyFeePct?: number;
+  fxBufferPct?: number;
+  minGrossMarginPct?: number;
+  assistantLimit?: number;
+  freePlanMessaging?: boolean;
+  testerLimit?: number;
 }
 
 export type EmailKind = "verification" | "password_reset" | "invitation" | "otp" | "system" | "receipt";
@@ -628,4 +1006,126 @@ export interface PhoneOtp extends BaseDoc {
   expiresAt: ISO;
   attempts: number;
   usedAt?: ISO | null;
+}
+
+/* --------------------------- Growth and trust ---------------------------- */
+
+export interface TrialRecord extends BaseDoc {
+  userId: ID;
+  deviceId: string;
+  emailNormalized: string;
+  startedAt: ISO;
+  endsAt: ISO;
+  projectCreations: number;
+  revokedAt?: ISO | null;
+  convertedAt?: ISO | null;
+}
+
+export interface DeviceRecord extends BaseDoc {
+  deviceId: string;
+  userId: ID;
+  emailNormalized: string;
+  firstSeenAt: ISO;
+  lastSeenAt: ISO;
+  userAgent?: string | null;
+  ipHash?: string | null;
+  paying: boolean;
+  blockedAt?: ISO | null;
+}
+
+export interface Referral extends BaseDoc {
+  referrerId: ID;
+  referredUserId: ID;
+  code: string;
+  status: "pending" | "qualified" | "vested" | "revoked";
+  daysEarned: number;
+  qualifiedAt?: ISO | null;
+  vestsAt?: ISO | null;
+  appliedAt?: ISO | null;
+}
+
+export interface Coupon extends BaseDoc {
+  code: string;
+  description?: string | null;
+  percentOff: number;
+  amountOffCents?: number | null;
+  planSlugs: string[];
+  maxRedemptions: number;
+  redemptions: number;
+  expiresAt?: ISO | null;
+  active: boolean;
+  createdBy: ID;
+}
+
+export interface CouponRedemption extends BaseDoc {
+  couponId: ID;
+  userId: ID;
+  paymentId?: ID | null;
+  discountCents: number;
+}
+
+/* --------------------------------- CMS ----------------------------------- */
+
+export type SiteContentStatus = "draft" | "published";
+
+export interface SiteContent extends BaseDoc {
+  page: string;
+  section: string;
+  label: string;
+  value: string;
+  valueType: "text" | "html" | "number";
+  status: SiteContentStatus;
+  draftValue?: string | null;
+  zone: "content" | "business";
+  updatedBy?: ID | null;
+  publishedAt?: ISO | null;
+}
+
+export interface AdminGrant extends BaseDoc {
+  userId: ID;
+  email: string;
+  invitedBy: ID;
+  /** Per-page grants. When absent, the legacy flags below are used. */
+  pages?: { page: string; mode: "view" | "manage" }[];
+  contentPages: string[];
+  canMonitor: boolean;
+  canReplySupport: boolean;
+  readOnly: boolean;
+  status: "invited" | "active" | "revoked";
+  codeHash?: string | null;
+  codePreview?: string | null;
+  codeExpiresAt?: ISO | null;
+  acceptedAt?: ISO | null;
+}
+
+/* ------------------------------- Money flow ------------------------------ */
+
+export interface Refund extends BaseDoc {
+  paymentId: ID;
+  userId: ID;
+  amountCents: number;
+  currency: string;
+  reason: string;
+  status: "requested" | "approved" | "processing" | "completed" | "failed";
+  providerRef?: string | null;
+  failureReason?: string | null;
+  requestedBy: ID;
+  processedBy?: ID | null;
+  completedAt?: ISO | null;
+}
+
+export interface CostLedgerEntry extends BaseDoc {
+  category: "payment_fee" | "refund" | "ai" | "storage" | "infrastructure" | "support" | "reserve";
+  amountCents: number;
+  currency: string;
+  reference?: string | null;
+  note?: string | null;
+  occurredAt: ISO;
+}
+
+export interface SupportReply {
+  authorId: ID;
+  authorName: string;
+  body: string;
+  at: ISO;
 }

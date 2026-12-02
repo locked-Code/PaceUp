@@ -4,16 +4,17 @@ import * as React from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { CheckSquare, Clock, MessageSquare, Send, Trash2, Pencil, ShieldCheck } from "lucide-react";
-import type { Comment, Task } from "@/lib/types";
+import type { Comment, Task, TaskStatus } from "@/lib/types";
 import type { ProjectBundle } from "@/server/services/projects";
-import { formatDate, formatDateTime, isOverdue, relativeDayLabel, timeAgo } from "@/lib/utils";
+import { formatDate, formatDateTime, isOverdue, relativeDayLabel, timeAgo, toDateInput, toTimeInput } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { Textarea } from "@/components/ui/input";
+import { Input, Textarea } from "@/components/ui/input";
 import { Field } from "@/components/ui/alert";
 import { Progress, Checkbox, Separator } from "@/components/ui/controls";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { UserAvatar } from "@/components/ui/avatar";
+import { PresenceAvatar } from "@/components/app/presence-avatar";
 import { Badge } from "@/components/ui/badge";
 import { PriorityBadge, TaskStatusBadge } from "@/components/app/status-badges";
 import {
@@ -24,7 +25,11 @@ import {
   setTaskStatusAction,
   submitTaskAction,
   toggleChecklistAction,
+  extendTaskAction,
+  requestTaskExtensionAction,
 } from "@/server/actions/projects";
+import { enqueueChange } from "@/lib/offline-queue";
+import { ScheduleWindow } from "@/components/app/countdown";
 
 const MANUAL_STATUSES = ["backlog", "ready", "in_progress", "blocked", "cancelled"] as const;
 
@@ -58,6 +63,17 @@ export function TaskDetailDialog({
   const [blockReason, setBlockReason] = React.useState("");
   const [showBlock, setShowBlock] = React.useState(false);
   const [confirmDelete, setConfirmDelete] = React.useState(false);
+  const [extendOpen, setExtendOpen] = React.useState(false);
+  const [extendDate, setExtendDate] = React.useState("");
+  const [extendTime, setExtendTime] = React.useState("17:00");
+  const [extendReason, setExtendReason] = React.useState("");
+  const [offlineStatus, setOfflineStatus] = React.useState<TaskStatus | null>(null);
+  const [offlineChecks, setOfflineChecks] = React.useState<Record<string, boolean>>({});
+
+  React.useEffect(() => {
+    setOfflineStatus(null);
+    setOfflineChecks({});
+  }, [task?.id, open]);
 
   React.useEffect(() => {
     setShowSubmit(false);
@@ -67,6 +83,12 @@ export function TaskDetailDialog({
     setBlockReason("");
     setCommentDraft("");
     setConfirmDelete(false);
+    setExtendOpen(false);
+    setExtendReason("");
+    if (task) {
+      setExtendDate(toDateInput(task.dueDate));
+      setExtendTime(toTimeInput(task.dueDate) || "17:00");
+    }
   }, [task?.id, open]);
 
   React.useEffect(() => {
@@ -83,6 +105,7 @@ export function TaskDetailDialog({
 
   if (!task) return null;
   const activeTask = task;
+  const currentStatus = offlineStatus ?? task.status;
 
   const canEdit = capabilities.includes("task.edit");
   const canAssign = capabilities.includes("task.assign");
@@ -93,11 +116,18 @@ export function TaskDetailDialog({
   const assignees = task.assigneeIds
     .map((id) => members.find((m) => m.userId === id)?.user)
     .filter((u): u is NonNullable<typeof u> => Boolean(u));
-  const late = isOverdue(task.dueDate, task.status);
+  const late = isOverdue(task.dueDate, currentStatus);
 
   async function run(key: string, fn: () => Promise<{ ok: boolean; error?: string; message?: string }>) {
     setBusy(key);
-    const result = await fn();
+    let result: { ok: boolean; error?: string; message?: string };
+    try {
+      result = await fn();
+    } catch {
+      setBusy(null);
+      toast.error("You are offline. This change needs a connection.");
+      return;
+    }
     setBusy(null);
     if (result.ok) {
       toast.success(result.message ?? "Updated.");
@@ -112,6 +142,12 @@ export function TaskDetailDialog({
       setShowBlock(true);
       return;
     }
+    if (!navigator.onLine) {
+      setOfflineStatus(status as TaskStatus);
+      enqueueChange({ kind: "task.status", projectId: project.id, taskId: activeTask.id, status });
+      toast.success("Status saved offline. It uploads when you reconnect.");
+      return;
+    }
     await run(`status-${status}`, () => setTaskStatusAction(project.id, activeTask.id, { status }));
   }
 
@@ -120,12 +156,27 @@ export function TaskDetailDialog({
       toast.error("Explain what is blocking the task.");
       return;
     }
-    await run("status-blocked", () => setTaskStatusAction(project.id, activeTask.id, { status: "blocked", reason: blockReason.trim() }));
+    const reason = blockReason.trim();
+    if (!navigator.onLine) {
+      setOfflineStatus("blocked");
+      enqueueChange({ kind: "task.status", projectId: project.id, taskId: activeTask.id, status: "blocked", reason });
+      toast.success("Block reason saved offline. It uploads when you reconnect.");
+      setShowBlock(false);
+      setBlockReason("");
+      return;
+    }
+    await run("status-blocked", () => setTaskStatusAction(project.id, activeTask.id, { status: "blocked", reason }));
     setShowBlock(false);
     setBlockReason("");
   }
 
   async function toggleItem(itemId: string, done: boolean) {
+    if (!navigator.onLine) {
+      setOfflineChecks((current) => ({ ...current, [itemId]: done }));
+      enqueueChange({ kind: "task.checklist", projectId: project.id, taskId: activeTask.id, itemId, done });
+      toast.success("Checklist saved offline. It uploads when you reconnect.");
+      return;
+    }
     await run(`check-${itemId}`, () => toggleChecklistAction(project.id, activeTask.id, itemId, done));
   }
 
@@ -152,8 +203,15 @@ export function TaskDetailDialog({
 
   async function addComment() {
     if (!commentDraft.trim()) return;
+    const body = commentDraft.trim();
+    if (!navigator.onLine) {
+      enqueueChange({ kind: "task.comment", projectId: project.id, taskId: activeTask.id, body });
+      setCommentDraft("");
+      toast.success("Comment saved offline. It uploads when you reconnect.");
+      return;
+    }
     setBusy("comment");
-    const result = await addTaskCommentAction(project.id, activeTask.id, commentDraft.trim());
+    const result = await addTaskCommentAction(project.id, activeTask.id, body);
     setBusy(null);
     if (result.ok) {
       setCommentDraft("");
@@ -177,16 +235,18 @@ export function TaskDetailDialog({
       <DialogContent className="max-w-2xl">
         <DialogHeader>
           <div className="flex flex-wrap items-center gap-2">
-            <TaskStatusBadge status={task.status} />
+            <TaskStatusBadge status={currentStatus} />
             <PriorityBadge priority={task.priority} />
             {late && <Badge variant="destructive">Overdue</Badge>}
             {task.status === "submitted" && submittedByMe && <Badge variant="violet">Waiting for review</Badge>}
+            {offlineStatus && <Badge variant="warning">Queued offline</Badge>}
           </div>
           <DialogTitle className="text-xl leading-snug">{task.title}</DialogTitle>
           <DialogDescription className="flex flex-wrap items-center gap-x-3 gap-y-1">
             <span>
-              {formatDate(task.startDate)} → {formatDate(task.dueDate)}
+              {formatDateTime(task.startDate)} → {formatDateTime(task.dueDate)}
             </span>
+            <ScheduleWindow start={task.startDate} end={task.dueDate} showProgress />
             <span className={late ? "text-red-600 dark:text-red-400" : ""}>{relativeDayLabel(task.dueDate)}</span>
             {task.estimateHours ? <span>{task.estimateHours}h estimate</span> : null}
             <span>{task.progress}% complete</span>
@@ -197,7 +257,7 @@ export function TaskDetailDialog({
           <Progress value={task.progress} className="flex-1" />
           <div className="flex -space-x-1.5">
             {assignees.map((assignee) => (
-              <UserAvatar key={assignee.id} name={assignee.name} src={assignee.avatarUrl} size={24} className="ring-2 ring-card" />
+              <PresenceAvatar key={assignee.id} userId={assignee.id} name={assignee.name} src={assignee.avatarUrl} size={24} className="ring-2 ring-card" />
             ))}
           </div>
         </div>
@@ -211,7 +271,7 @@ export function TaskDetailDialog({
         {editable && task.status !== "approved" && task.status !== "submitted" && (
           <div className="flex flex-wrap items-center gap-2 rounded-[4px] border border-border bg-muted/30 p-2">
             <span className="text-[11px] font-medium text-muted-foreground">Move to</span>
-            <Select value={task.status} onValueChange={changeStatus}>
+            <Select value={currentStatus} onValueChange={changeStatus}>
               <SelectTrigger className="h-8 w-[180px]">
                 <SelectValue />
               </SelectTrigger>
@@ -273,11 +333,13 @@ export function TaskDetailDialog({
               {task.checklist.map((item) => (
                 <li key={item.id} className="flex items-center gap-2 text-[13px]">
                   <Checkbox
-                    checked={item.done}
+                    checked={offlineChecks[item.id] ?? item.done}
                     disabled={!editable || task.status === "approved" || busy === `check-${item.id}`}
                     onCheckedChange={(checked) => toggleItem(item.id, Boolean(checked))}
                   />
-                  <span className={item.done ? "text-muted-foreground line-through" : ""}>{item.text}</span>
+                  <span className={(offlineChecks[item.id] ?? item.done) ? "text-muted-foreground line-through" : ""}>
+                    {item.text}
+                  </span>
                 </li>
               ))}
             </ul>
@@ -425,6 +487,11 @@ export function TaskDetailDialog({
                 <Pencil /> Edit
               </Button>
             )}
+            {canEdit && task.status !== "approved" && (isAssignee || canAssign) && (
+              <Button variant="outline" size="sm" onClick={() => setExtendOpen(true)}>
+                <Clock /> {canAssign ? "Move deadline" : "Request more time"}
+              </Button>
+            )}
             {canDelete && task.status !== "approved" && (
               <Button variant="ghost" size="sm" className="text-destructive" onClick={() => setConfirmDelete(true)}>
                 <Trash2 /> Delete
@@ -440,6 +507,74 @@ export function TaskDetailDialog({
             Close
           </Button>
         </DialogFooter>
+
+        <Dialog open={extendOpen} onOpenChange={setExtendOpen}>
+          <DialogContent className="max-w-sm">
+            <DialogHeader>
+              <DialogTitle>{canAssign ? "Move the deadline" : "Request more time"}</DialogTitle>
+              <DialogDescription>
+                {canAssign
+                  ? "The change is recorded in the audit trail and every assignee is notified. You can move the deadline either way."
+                  : "Your request goes to the task creator and the leader. The deadline only changes when they approve it."}
+              </DialogDescription>
+            </DialogHeader>
+            {task.extensionRequest && (
+              <p className="rounded-[4px] border border-amber-500/40 bg-amber-500/10 px-2.5 py-2 text-[11px] text-amber-700 dark:text-amber-300">
+                {task.extensionRequest.requestedByName} already asked for {formatDateTime(task.extensionRequest.dueDate)}:{" "}
+                {task.extensionRequest.reason}
+              </p>
+            )}
+            <div className="space-y-3">
+              <Field label="Deadline">
+                <div className="flex gap-1.5">
+                  <Input type="date" value={extendDate} onChange={(e) => setExtendDate(e.target.value)} />
+                  <Input type="time" value={extendTime} onChange={(e) => setExtendTime(e.target.value)} className="w-28" />
+                </div>
+              </Field>
+              <Field label="Reason" required>
+                <Textarea
+                  value={extendReason}
+                  onChange={(e) => setExtendReason(e.target.value)}
+                  placeholder="What changed, and why does the date move?"
+                  rows={3}
+                  maxLength={500}
+                />
+              </Field>
+              {task.extensions?.length ? (
+                <div className="rounded-md border border-border bg-muted/40 p-2 text-[11px] text-muted-foreground">
+                  Moved {task.extensions.length} time{task.extensions.length === 1 ? "" : "s"} before. Latest:{" "}
+                  {formatDateTime(task.extensions[task.extensions.length - 1].to)}
+                </div>
+              ) : null}
+            </div>
+            <DialogFooter>
+              <Button variant="outline" onClick={() => setExtendOpen(false)} disabled={busy === "extend"}>
+                Cancel
+              </Button>
+              <Button
+                onClick={async () => {
+                  setBusy("extend");
+                  const payload = { dueDate: extendDate, dueTime: extendTime, reason: extendReason.trim() };
+                  const result = canAssign
+                    ? await extendTaskAction(project.id, task.id, payload)
+                    : await requestTaskExtensionAction(project.id, task.id, payload);
+                  setBusy(null);
+                  if (!result.ok) {
+                    toast.error(result.error);
+                    return;
+                  }
+                  toast.success(result.message ?? "Saved.");
+                  setExtendOpen(false);
+                  router.refresh();
+                }}
+                loading={busy === "extend"}
+                disabled={extendReason.trim().length < 5 || !extendDate}
+              >
+                {canAssign ? "Move deadline" : "Send request"}
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
 
         <Dialog open={confirmDelete} onOpenChange={setConfirmDelete}>
           <DialogContent className="max-w-sm">

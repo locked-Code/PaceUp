@@ -20,7 +20,15 @@ import { restoreUserAction, setUserRoleAction, suspendUserAction } from "@/serve
 
 const STATUS_VARIANT = { active: "success", suspended: "warning", deleted: "muted" } as const;
 
-export function AdminUsersView({ rows, currentUserId }: { rows: AdminUserRow[]; currentUserId: string }) {
+export function AdminUsersView({
+  rows,
+  currentUserId,
+  canManageRoles = false,
+}: {
+  rows: AdminUserRow[];
+  currentUserId: string;
+  canManageRoles?: boolean;
+}) {
   const router = useRouter();
   const [q, setQ] = React.useState("");
   const [status, setStatus] = React.useState("all");
@@ -149,6 +157,8 @@ export function AdminUsersView({ rows, currentUserId }: { rows: AdminUserRow[]; 
                           <Badge variant="violet" className="gap-1">
                             <ShieldCheck className="size-3" /> Super admin
                           </Badge>
+                        ) : !canManageRoles ? (
+                          <Badge variant={row.role === "admin" ? "violet" : "muted"}>{row.role === "admin" ? "Super admin" : "Member"}</Badge>
                         ) : (
                           <Select value={row.role} onValueChange={(value) => changeRole(row, value)} disabled={isSelf || busy === row.id}>
                             <SelectTrigger className="h-7 w-32 text-[12px]">
@@ -185,8 +195,8 @@ export function AdminUsersView({ rows, currentUserId }: { rows: AdminUserRow[]; 
           </div>
         )}
         <p className="text-[12px] text-muted-foreground">
-          Suspension immediately revokes sessions. AI never suspends, disciplines, or penalizes members — only a super
-          admin can, with a written reason stored in the audit log.
+          Suspension immediately revokes sessions and is a human decision with a written reason stored in the audit log.
+          AI never suspends, disciplines, or penalizes members.
         </p>
       </CardContent>
 

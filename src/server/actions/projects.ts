@@ -12,12 +12,15 @@ import {
   submissionSchema,
   reviewSchema,
   taskStatusSchema,
+  extensionSchema,
+  methodologySwitchSchema,
 } from "@/lib/validators";
 import {
   activateProject,
   createProject,
   deleteProject,
   setProjectStatus,
+  switchMethodology,
   updateProject,
 } from "@/server/services/projects";
 import {
@@ -38,13 +41,35 @@ import {
   toggleChecklistItem,
   updateTask,
   listTaskComments,
+  extendTaskDeadline,
+  requestTaskExtension,
   type TaskConflict,
 } from "@/server/services/tasks";
+import { reorderUnits, type OrderKind } from "@/server/services/ordering";
+import { getStore } from "@/lib/db";
+import type { Project, ProjectMember } from "@/lib/types";
 
 function touch(projectId: string) {
   revalidatePath("/app");
   revalidatePath("/app/projects");
   revalidatePath(`/app/projects/${projectId}`);
+}
+
+export async function listMyProjectsAction(): Promise<ActionResult<{ projects: { id: string; title: string }[] }>> {
+  return runAction(async () => {
+    const user = await requireUser();
+    const db = getStore();
+    const [memberships, projects] = await Promise.all([
+      db.collection<ProjectMember>("project_members").find({ where: { userId: user.id, status: "active" } }),
+      db.collection<Project>("projects").find(),
+    ]);
+    const ids = new Set(memberships.map((m) => m.projectId));
+    const visible = projects
+      .filter((p) => ids.has(p.id) && p.status !== "archived")
+      .map((p) => ({ id: p.id, title: p.title }))
+      .sort((a, b) => a.title.localeCompare(b.title));
+    return ok({ projects: visible });
+  });
 }
 
 export async function createProjectAction(input: unknown): Promise<ActionResult<{ projectId: string }>> {
@@ -261,5 +286,53 @@ export async function listTaskCommentsAction(
     await requireUser();
     const comments = await listTaskComments(projectId, taskId);
     return ok(comments);
+  });
+}
+
+export async function extendTaskAction(projectId: string, taskId: string, input: unknown): Promise<ActionResult> {
+  return runAction(async () => {
+    const user = await requireUser();
+    const data = parseWithFields(extensionSchema, input);
+    await extendTaskDeadline(user, projectId, taskId, data);
+    touch(projectId);
+    return ok(undefined, "Deadline moved and teammates notified.");
+  });
+}
+
+export async function requestTaskExtensionAction(
+  projectId: string,
+  taskId: string,
+  input: unknown
+): Promise<ActionResult> {
+  return runAction(async () => {
+    const user = await requireUser();
+    const data = parseWithFields(extensionSchema, input);
+    await requestTaskExtension(user, projectId, taskId, data);
+    touch(projectId);
+    return ok(undefined, "Request sent to the task creator and leader.");
+  });
+}
+
+export async function switchMethodologyAction(projectId: string, input: unknown): Promise<ActionResult> {
+  return runAction(async () => {
+    const user = await requireUser();
+    const data = parseWithFields(methodologySwitchSchema, input);
+    await switchMethodology(user, projectId, data);
+    touch(projectId);
+    return ok(undefined, "Workflow updated.");
+  });
+}
+
+export async function reorderUnitsAction(
+  projectId: string,
+  kind: OrderKind,
+  ids: string[],
+  parentId?: string
+): Promise<ActionResult> {
+  return runAction(async () => {
+    const user = await requireUser();
+    await reorderUnits(user, projectId, kind, ids, parentId);
+    touch(projectId);
+    return ok(undefined, "Order updated.");
   });
 }

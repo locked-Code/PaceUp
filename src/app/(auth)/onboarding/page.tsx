@@ -10,7 +10,6 @@ export const metadata: Metadata = {
 
 export default async function OnboardingPage() {
   const user = await requireUser();
-  if (!user.phoneVerified) redirect("/verify-phone");
   if (user.onboardingComplete) redirect("/app");
 
   return (

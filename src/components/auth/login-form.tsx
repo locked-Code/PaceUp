@@ -17,7 +17,7 @@ export function LoginForm({
   registered,
 }: {
   next?: string;
-  providers: { google: boolean; github: boolean };
+  providers: Record<"google" | "github" | "twitter" | "apple", boolean>;
   registered?: boolean;
 }) {
   const router = useRouter();
@@ -116,6 +116,14 @@ export function LoginForm({
           Create an account
         </Link>
       </p>
+      <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-[11px] text-muted-foreground">
+        <Link href="/docs" className="font-medium text-primary hover:underline">
+          Documentation
+        </Link>
+        <Link href="/legal/billing" className="hover:text-foreground">Billing & refunds</Link>
+        <Link href="/legal/privacy" className="hover:text-foreground">Privacy</Link>
+        <Link href="/legal/security" className="hover:text-foreground">Security</Link>
+      </div>
     </div>
   );
 }

@@ -19,11 +19,44 @@ export function toIsoDate(value: string): string {
   return Number.isNaN(d.getTime()) ? value : d.toISOString();
 }
 
+/** Compose a date input (`YYYY-MM-DD`) and a clock input (`HH:mm`) into a UTC ISO stamp. */
+export function toIsoStamp(date: string, time = "00:00"): string {
+  const day = date.slice(0, 10);
+  const clock = /^([01]\d|2[0-3]):[0-5]\d$/.test(time) ? time : "00:00";
+  const d = new Date(`${day}T${clock}:00.000Z`);
+  return Number.isNaN(d.getTime()) ? `${day}T00:00:00.000Z` : d.toISOString();
+}
+
+function stamp(value: string | null | undefined): number | null {
+  if (!value) return null;
+  const ms = new Date(value).getTime();
+  return Number.isNaN(ms) ? null : ms;
+}
+
+export type ScheduleState = "upcoming" | "active" | "expired";
+
+export function scheduleState(start: string, end: string, now = Date.now()): ScheduleState {
+  const s = stamp(start);
+  const e = stamp(end);
+  if (s === null || e === null) return "active";
+  if (now < s) return "upcoming";
+  if (now > e) return "expired";
+  return "active";
+}
+
+/** 0–100 position of `now` inside the window; clamps outside the window. */
+export function windowProgress(start: string, end: string, now = Date.now()): number {
+  const s = stamp(start);
+  const e = stamp(end);
+  if (s === null || e === null || e <= s) return 0;
+  return Math.min(100, Math.max(0, Math.round(((now - s) / (e - s)) * 100)));
+}
+
 export function validateDateRange(range: DateRange, label = "Dates"): string | null {
-  const start = dateOnly(range.startDate);
-  const end = dateOnly(range.endDate);
-  if (!start || !end) return `${label}: both start and end dates are required.`;
-  if (start > end) return `${label}: start date must be on or before the end date.`;
+  const start = stamp(range.startDate);
+  const end = stamp(range.endDate);
+  if (start === null || end === null) return `${label}: both start and end dates are required.`;
+  if (start > end) return `${label}: the start must be before the end.`;
   return null;
 }
 
@@ -35,21 +68,21 @@ export function validateWithinRange(
 ): string | null {
   const childError = validateDateRange(child, childLabel);
   if (childError) return childError;
-  const cs = dateOnly(child.startDate)!;
-  const ce = dateOnly(child.endDate)!;
-  const ps = dateOnly(parent.startDate)!;
-  const pe = dateOnly(parent.endDate)!;
+  const cs = stamp(child.startDate)!;
+  const ce = stamp(child.endDate)!;
+  const ps = stamp(parent.startDate)!;
+  const pe = stamp(parent.endDate)!;
   if (cs < ps || ce > pe) {
-    return `${childLabel} dates must stay within the ${parentLabel} window (${ps} → ${pe}).`;
+    return `${childLabel} must stay inside the ${parentLabel} window (${dateOnly(parent.startDate)} → ${dateOnly(parent.endDate)}).`;
   }
   return null;
 }
 
 export function rangesOverlap(a: DateRange, b: DateRange): boolean {
-  const as = dateOnly(a.startDate)!;
-  const ae = dateOnly(a.endDate)!;
-  const bs = dateOnly(b.startDate)!;
-  const be = dateOnly(b.endDate)!;
+  const as = stamp(a.startDate)!;
+  const ae = stamp(a.endDate)!;
+  const bs = stamp(b.startDate)!;
+  const be = stamp(b.endDate)!;
   return as <= be && bs <= ae;
 }
 
@@ -88,18 +121,20 @@ export function validateTaskSchedule(
  * warns about conflicts rather than blocking parallel work.
  */
 export function findAssigneeConflicts(
-  candidate: { id?: string; startDate: string; endDate: string; assigneeIds: string[] },
+  candidate: { id?: string; startDate: string; endDate: string; assigneeIds: string[]; parallel?: boolean },
   tasks: Task[]
 ): Task[] {
-  const start = dateOnly(candidate.startDate);
-  const end = dateOnly(candidate.endDate);
-  if (!start || !end) return [];
+  if (candidate.parallel) return [];
+  const start = stamp(candidate.startDate);
+  const end = stamp(candidate.endDate);
+  if (start === null || end === null) return [];
   return tasks.filter(
     (t) =>
       t.id !== candidate.id &&
+      !t.parallel &&
       !["approved", "cancelled"].includes(t.status) &&
       t.assigneeIds.some((id) => candidate.assigneeIds.includes(id)) &&
-      rangesOverlap({ startDate: t.startDate, endDate: t.dueDate }, { startDate: start, endDate: end })
+      rangesOverlap({ startDate: t.startDate, endDate: t.dueDate }, candidate)
   );
 }
 

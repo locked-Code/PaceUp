@@ -6,13 +6,21 @@ import { checkRateLimit } from "@/lib/rate-limit";
 import { notify } from "@/lib/notify";
 import { logAudit } from "@/server/access";
 import type {
+  MembershipEvent,
+  Organization,
+  OrganizationMember,
   PortfolioAccessRequest,
+  PortfolioScope,
   PortfolioShare,
   Project,
   ProjectMember,
   Recommendation,
+  Team,
+  TeamMember,
   User,
 } from "@/lib/types";
+import { getEntitlements, requireFeature } from "@/server/entitlements";
+import { privacyDeparturesFor } from "./membership-events";
 
 export interface PortfolioProjectView {
   id: string;
@@ -29,14 +37,33 @@ export interface PortfolioProjectView {
 export interface PortfolioShareSummary {
   id: string;
   label: string;
+  scope: PortfolioScope;
+  scopeLabel: string;
   tokenPreview: string;
   requiresAuth: boolean;
   includeContact: boolean;
+  includeDepartures: boolean;
   expiresAt: string | null;
   revokedAt: string | null;
   views: number;
   hiddenCount: number;
   createdAt: string;
+}
+
+export interface PortfolioScopeOption {
+  scope: PortfolioScope;
+  scopeId: string | null;
+  label: string;
+  hint: string;
+  locked?: boolean;
+}
+
+export interface PortfolioTeamView {
+  id: string;
+  name: string;
+  projectTitle: string;
+  role: string;
+  memberCount: number;
 }
 
 export interface PortfolioRecommendationView extends Recommendation {
@@ -48,6 +75,10 @@ export interface PortfolioData {
   shares: PortfolioShareSummary[];
   recommendations: PortfolioRecommendationView[];
   requests: (PortfolioAccessRequest & { shareLabel: string })[];
+  departures: MembershipEvent[];
+  teams: PortfolioTeamView[];
+  scopeOptions: PortfolioScopeOption[];
+  orgName: string | null;
 }
 
 async function portfolioProjectsFor(userId: string): Promise<PortfolioProjectView[]> {
@@ -79,7 +110,7 @@ async function portfolioProjectsFor(userId: string): Promise<PortfolioProjectVie
 
 export async function getPortfolioData(user: User): Promise<PortfolioData> {
   const db = getStore();
-  const [projects, shares, recommendations, requests, users] = await Promise.all([
+  const [projects, shares, recommendations, requests, users, departures, links, teams, org] = await Promise.all([
     portfolioProjectsFor(user.id),
     db.collection<PortfolioShare>("portfolio_shares").find({
       where: { userId: user.id },
@@ -92,18 +123,70 @@ export async function getPortfolioData(user: User): Promise<PortfolioData> {
       limit: 20,
     }),
     db.collection<User>("users").find(),
+    privacyDeparturesFor(user.id),
+    db.collection<TeamMember>("team_members").find(),
+    db.collection<Team>("teams").find(),
+    user.orgId ? db.collection<Organization>("organizations").get(user.orgId) : Promise.resolve(null),
   ]);
   const userById = new Map(users.map((u) => [u.id, u]));
   const shareById = new Map(shares.map((s) => [s.id, s]));
+  const allProjects = await db.collection<Project>("projects").find();
+  const projectById = new Map(allProjects.map((p) => [p.id, p]));
+
+  const teamViews: PortfolioTeamView[] = links
+    .filter((link) => link.userId === user.id)
+    .map((link) => {
+      const team = teams.find((t) => t.id === link.teamId);
+      const project = team ? projectById.get(team.projectId) : null;
+      if (!team || !project || project.status === "archived") return null;
+      return {
+        id: team.id,
+        name: team.name,
+        projectTitle: project.title,
+        role: link.isLead ? "Team lead" : "Member",
+        memberCount: links.filter((other) => other.teamId === link.teamId).length,
+      };
+    })
+    .filter((team): team is PortfolioTeamView => Boolean(team));
+
+  const ctx = await getEntitlements(user);
+  const scopeOptions: PortfolioScopeOption[] = [
+    { scope: "user", scopeId: null, label: "Personal portfolio", hint: "Your projects, recommendations and work history." },
+  ];
+  for (const team of teamViews) {
+    scopeOptions.push({
+      scope: "team",
+      scopeId: team.id,
+      label: `Team · ${team.name}`,
+      hint: `${team.projectTitle} — team page with members and shared work.`,
+      locked: !ctx.plan.entitlements.teamPortfolio,
+    });
+  }
+  if (org && org.status === "active" && (org.ownerId === user.id || user.orgRole === "admin")) {
+    scopeOptions.push({
+      scope: "organization",
+      scopeId: org.id,
+      label: `Organization · ${org.name}`,
+      hint: "Organization page with members and active projects.",
+    });
+  }
 
   return {
     projects,
     shares: shares.map((share) => ({
       id: share.id,
       label: share.label,
+      scope: share.scope ?? "user",
+      scopeLabel:
+        share.scope === "team"
+          ? `Team · ${teams.find((t) => t.id === share.scopeId)?.name ?? "team"}`
+          : share.scope === "organization"
+            ? `Organization · ${org?.name ?? "organization"}`
+            : "Personal",
       tokenPreview: share.tokenPreview,
       requiresAuth: share.requiresAuth,
       includeContact: share.includeContact,
+      includeDepartures: share.includeDepartures ?? false,
       expiresAt: share.expiresAt ?? null,
       revokedAt: share.revokedAt ?? null,
       views: share.views,
@@ -118,6 +201,10 @@ export async function getPortfolioData(user: User): Promise<PortfolioData> {
       ...request,
       shareLabel: shareById.get(request.shareId)?.label ?? "Share link",
     })),
+    departures,
+    teams: teamViews,
+    scopeOptions,
+    orgName: org?.name ?? null,
   };
 }
 
@@ -134,8 +221,11 @@ export async function createPortfolioShare(
   user: User,
   input: {
     label: string;
+    scope: PortfolioScope;
+    scopeId: string | null;
     requiresAuth: boolean;
     includeContact: boolean;
+    includeDepartures: boolean;
     expiresInDays?: number | null;
     hiddenProjectIds: string[];
   }
@@ -144,8 +234,27 @@ export async function createPortfolioShare(
     throw new AppError("Too many share links created recently. Try again later.", { status: 429 });
   }
   const db = getStore();
+  if (input.scope === "team") {
+    const ctx = await getEntitlements(user);
+    requireFeature(ctx, "teamPortfolio");
+    const link = input.scopeId
+      ? (
+          await db
+            .collection<TeamMember>("team_members")
+            .find({ where: { teamId: input.scopeId, userId: user.id }, limit: 1 })
+        )[0]
+      : null;
+    if (!link) throw new AppError("You can only publish a portfolio for a team you belong to.", { status: 403 });
+  }
+  if (input.scope === "organization") {
+    const org = input.scopeId ? await db.collection<Organization>("organizations").get(input.scopeId) : null;
+    if (!org || org.status !== "active") throw new AppError("Organization not found or not active.", { status: 404 });
+    if (org.ownerId !== user.id && user.orgRole !== "admin") {
+      throw new AppError("Only the organization owner or an admin can publish its portfolio.", { status: 403 });
+    }
+  }
   const allowed = new Set((await portfolioProjectsFor(user.id)).map((p) => p.id));
-  const hidden = input.hiddenProjectIds.filter((id) => allowed.has(id));
+  const hidden = input.scope === "user" ? input.hiddenProjectIds.filter((id) => allowed.has(id)) : [];
   const label = input.label.trim().slice(0, 80) || "Portfolio link";
   const token = randomBytes(24).toString("base64url");
   const now = nowIso();
@@ -157,6 +266,8 @@ export async function createPortfolioShare(
   const share: PortfolioShare = {
     id: crypto.randomUUID(),
     userId: user.id,
+    scope: input.scope,
+    scopeId: input.scopeId,
     tokenHash: hashToken(token),
     tokenPreview: token.slice(-6),
     label,
@@ -166,6 +277,7 @@ export async function createPortfolioShare(
     revokedAt: null,
     views: 0,
     includeContact: input.includeContact,
+    includeDepartures: input.includeDepartures,
     hiddenProjectIds: hidden,
     createdAt: now,
     updatedAt: now,
@@ -176,16 +288,19 @@ export async function createPortfolioShare(
     action: "portfolio.share.created",
     targetType: "portfolio_share",
     targetId: share.id,
-    meta: { requiresAuth: share.requiresAuth, expiresAt },
+    meta: { scope: share.scope, scopeId: share.scopeId, requiresAuth: share.requiresAuth, expiresAt },
   });
   return {
     token,
     share: {
       id: share.id,
       label,
+      scope: input.scope,
+      scopeLabel: input.scope === "user" ? "Personal" : input.scope === "team" ? "Team" : "Organization",
       tokenPreview: share.tokenPreview,
       requiresAuth: share.requiresAuth,
       includeContact: share.includeContact,
+      includeDepartures: share.includeDepartures ?? false,
       expiresAt,
       revokedAt: null,
       views: 0,
@@ -206,10 +321,31 @@ export async function revokePortfolioShare(user: User, shareId: string): Promise
 
 export interface PublicPortfolio {
   status: "ok" | "auth_required" | "expired" | "not_found";
+  scope?: PortfolioScope;
   ownerName?: string;
   owner?: Pick<User, "id" | "name" | "avatarUrl" | "profession" | "bio" | "skills" | "website" | "country">;
+  team?: {
+    name: string;
+    description: string;
+    projectTitle: string;
+    leadName: string;
+    members: { name: string; role: string }[];
+  };
+  organization?: {
+    name: string;
+    memberCount: number;
+    members: { name: string; role: string }[];
+  };
   projects?: PortfolioProjectView[];
   recommendations?: { fromName: string; message: string; tags: string[] }[];
+  departures?: {
+    scope: string;
+    action: "suspend" | "remove";
+    scopeName: string;
+    reasons: string[];
+    note: string;
+    createdAt: string;
+  }[];
   includeContact?: boolean;
   contact?: { email: string; website?: string | null };
   shareLabel?: string;
@@ -221,14 +357,113 @@ export async function getPublicPortfolio(token: string, viewer: User | null): Pr
     await db.collection<PortfolioShare>("portfolio_shares").find({ where: { tokenHash: hashToken(token) }, limit: 1 })
   )[0];
   if (!share || share.revokedAt) return { status: "not_found" };
-  if (share.expiresAt && new Date(share.expiresAt).getTime() < Date.now()) {
-    return { status: "expired", ownerName: (await db.collection<User>("users").get(share.userId))?.name };
-  }
+  const scope: PortfolioScope = share.scope ?? "user";
   const owner = await db.collection<User>("users").get(share.userId);
   if (!owner || owner.status === "deleted") return { status: "not_found" };
-
+  const team = scope === "team" && share.scopeId ? await db.collection<Team>("teams").get(share.scopeId) : null;
+  const org =
+    scope === "organization" && share.scopeId
+      ? await db.collection<Organization>("organizations").get(share.scopeId)
+      : null;
+  const subjectName = scope === "team" ? team?.name : scope === "organization" ? org?.name : owner.name;
+  if (scope === "team" && !team) return { status: "not_found" };
+  if (scope === "organization" && (!org || org.status !== "active")) return { status: "not_found" };
+  if (share.expiresAt && new Date(share.expiresAt).getTime() < Date.now()) {
+    return { status: "expired", ownerName: subjectName };
+  }
   if (share.requiresAuth && !viewer) {
-    return { status: "auth_required", ownerName: owner.name, shareLabel: share.label };
+    return { status: "auth_required", ownerName: subjectName, shareLabel: share.label };
+  }
+
+  await db.collection<PortfolioShare>("portfolio_shares").update(share.id, {
+    views: (share.views ?? 0) + 1,
+    updatedAt: nowIso(),
+  });
+
+  if (scope === "team" && team) {
+    const [links, project, recs, users] = await Promise.all([
+      db.collection<TeamMember>("team_members").find({ where: { teamId: team.id } }),
+      db.collection<Project>("projects").get(team.projectId),
+      db.collection<Recommendation>("recommendations").find({ where: { teamId: team.id }, limit: 6 }),
+      db.collection<User>("users").find(),
+    ]);
+    const userById = new Map(users.map((u) => [u.id, u]));
+    return {
+      status: "ok",
+      scope,
+      ownerName: team.name,
+      team: {
+        name: team.name,
+        description: team.description ?? "",
+        projectTitle: project?.title ?? "Project",
+        leadName: team.leadId ? userById.get(team.leadId)?.name ?? "Team lead" : "Unassigned",
+        members: links.map((link) => ({
+          name: userById.get(link.userId)?.name ?? "Member",
+          role: link.isLead ? "Team lead" : "Member",
+        })),
+      },
+      projects:
+        project && project.status !== "draft" && project.status !== "archived"
+          ? [
+              {
+                id: project.id,
+                title: project.title,
+                description: project.description,
+                tags: project.tags,
+                status: project.status,
+                startDate: project.startDate,
+                endDate: project.endDate,
+                accentColor: project.accentColor,
+                role: "contributor",
+              },
+            ]
+          : [],
+      recommendations: recs.map((rec) => ({
+        fromName: userById.get(rec.fromUserId)?.name ?? "Teammate",
+        message: rec.message,
+        tags: rec.tags,
+      })),
+      includeContact: false,
+      shareLabel: share.label,
+    };
+  }
+
+  if (scope === "organization" && org) {
+    const [rows, users, projects] = await Promise.all([
+      db.collection<OrganizationMember>("org_members").find({ where: { orgId: org.id, status: "active" } }),
+      db.collection<User>("users").find(),
+      db.collection<Project>("projects").find({ where: { orgId: org.id } }),
+    ]);
+    const userById = new Map(users.map((u) => [u.id, u]));
+    return {
+      status: "ok",
+      scope,
+      ownerName: org.name,
+      organization: {
+        name: org.name,
+        memberCount: rows.length,
+        members: rows.slice(0, 50).map((row) => ({
+          name: userById.get(row.userId)?.name ?? "Member",
+          role: row.role,
+        })),
+      },
+      projects: projects
+        .filter((project) => project.status !== "draft" && project.status !== "archived")
+        .map((project) => ({
+          id: project.id,
+          title: project.title,
+          description: project.description,
+          tags: project.tags,
+          status: project.status,
+          startDate: project.startDate,
+          endDate: project.endDate,
+          accentColor: project.accentColor,
+          role: "contributor" as const,
+        })),
+      recommendations: [],
+      includeContact: false,
+      shareLabel: share.label,
+    };
   }
 
   const projects = (await portfolioProjectsFor(owner.id)).filter((p) => !share.hiddenProjectIds.includes(p.id));
@@ -237,14 +472,11 @@ export async function getPublicPortfolio(token: string, viewer: User | null): Pr
     .find({ where: { toUserId: owner.id }, limit: 6 });
   const users = await db.collection<User>("users").find();
   const userById = new Map(users.map((u) => [u.id, u]));
-
-  await db.collection<PortfolioShare>("portfolio_shares").update(share.id, {
-    views: (share.views ?? 0) + 1,
-    updatedAt: nowIso(),
-  });
+  const departures = share.includeDepartures ? await privacyDeparturesFor(owner.id) : [];
 
   return {
     status: "ok",
+    scope,
     ownerName: owner.name,
     owner: {
       id: owner.id,
@@ -261,6 +493,14 @@ export async function getPublicPortfolio(token: string, viewer: User | null): Pr
       fromName: userById.get(rec.fromUserId)?.name ?? "Teammate",
       message: rec.message,
       tags: rec.tags,
+    })),
+    departures: departures.map((event) => ({
+      scope: event.scope,
+      action: event.action,
+      scopeName: event.scopeName,
+      reasons: event.reasons,
+      note: event.note,
+      createdAt: event.createdAt,
     })),
     includeContact: share.includeContact,
     contact: share.includeContact ? { email: owner.email, website: owner.website ?? null } : undefined,
@@ -337,30 +577,52 @@ export async function respondPortfolioAccessRequest(user: User, requestId: strin
 
 export async function createRecommendation(
   user: User,
-  input: { projectId: string; toUserId: string; message: string; tags: string[] }
+  input: { projectId?: string | null; orgId?: string | null; toUserId: string; message: string; tags: string[] }
 ): Promise<Recommendation> {
   const db = getStore();
-  const membership = (
-    await db
-      .collection<ProjectMember>("project_members")
-      .find({ where: { projectId: input.projectId, userId: user.id, status: "active" }, limit: 1 })
-  )[0];
-  if (!membership) throw new AppError("You need to be on this project to recommend someone.", { status: 403 });
-  const target = (
-    await db
-      .collection<ProjectMember>("project_members")
-      .find({ where: { projectId: input.projectId, userId: input.toUserId, status: "active" }, limit: 1 })
-  )[0];
-  if (!target) throw new AppError("That person is not an active member of this project.", { status: 404 });
-  if (target.userId === user.id) throw new AppError("You cannot recommend yourself.", { status: 422 });
+  if (input.toUserId === user.id) throw new AppError("You cannot recommend yourself.", { status: 422 });
   const message = input.message.trim();
   if (message.length < 20) throw new AppError("Write at least a sentence so it is meaningful.", { status: 422 });
+
+  let projectId: string | null = null;
+  let orgId: string | null = null;
+  if (input.projectId) {
+    const membership = (
+      await db
+        .collection<ProjectMember>("project_members")
+        .find({ where: { projectId: input.projectId, userId: user.id, status: "active" }, limit: 1 })
+    )[0];
+    if (!membership) throw new AppError("You need to be on this project to recommend someone.", { status: 403 });
+    const target = (
+      await db
+        .collection<ProjectMember>("project_members")
+        .find({ where: { projectId: input.projectId, userId: input.toUserId, status: "active" }, limit: 1 })
+    )[0];
+    if (!target) throw new AppError("That person is not an active member of this project.", { status: 404 });
+    projectId = input.projectId;
+  } else if (input.orgId) {
+    if (!user.orgId || user.orgId !== input.orgId) throw new AppError("You are not in this organization.", { status: 403 });
+    if (!["owner", "admin", "supervisor"].includes(user.orgRole ?? "")) {
+      throw new AppError("Only organization owners, admins and supervisors can recommend members.", { status: 403 });
+    }
+    const target = (
+      await db
+        .collection<OrganizationMember>("org_members")
+        .find({ where: { orgId: input.orgId, userId: input.toUserId, status: "active" }, limit: 1 })
+    )[0];
+    if (!target) throw new AppError("That person is not an active organization member.", { status: 404 });
+    orgId = input.orgId;
+  } else {
+    throw new AppError("Choose a shared project or organization.", { status: 422 });
+  }
+
   const now = nowIso();
   const recommendation: Recommendation = {
     id: crypto.randomUUID(),
-    projectId: input.projectId,
+    projectId,
+    orgId,
     fromUserId: user.id,
-    toUserId: target.userId,
+    toUserId: input.toUserId,
     message: message.slice(0, 1000),
     tags: input.tags.map((t) => t.slice(0, 40)).slice(0, 6),
     createdAt: now,
@@ -368,12 +630,55 @@ export async function createRecommendation(
   };
   await db.collection<Recommendation>("recommendations").insert(recommendation);
   await notify({
-    userId: target.userId,
+    userId: input.toUserId,
     type: "system",
     title: "New recommendation",
-    body: `${user.name} recommended your work on a shared project.`,
+    body: `${user.name} recommended your work.`,
     href: "/app/portfolio",
     dedupeKey: `rec:${recommendation.id}`,
   });
+  return recommendation;
+}
+
+export async function recommendTeam(
+  user: User,
+  input: { projectId: string; teamId: string; message: string; tags: string[] }
+): Promise<Recommendation> {
+  const db = getStore();
+  const team = await db.collection<Team>("teams").get(input.teamId);
+  if (!team || team.projectId !== input.projectId) throw new AppError("Team not found.", { status: 404 });
+  const project = await db.collection<Project>("projects").get(input.projectId);
+  const membership = (
+    await db
+      .collection<ProjectMember>("project_members")
+      .find({ where: { projectId: input.projectId, userId: user.id, status: "active" }, limit: 1 })
+  )[0];
+  const allowed = membership && ["owner", "manager", "lead"].includes(membership.role);
+  if (!allowed) throw new AppError("Only the project owner, managers or team leads can recommend a team.", { status: 403 });
+  const message = input.message.trim();
+  if (message.length < 20) throw new AppError("Write at least a sentence so it is meaningful.", { status: 422 });
+  const now = nowIso();
+  const recommendation: Recommendation = {
+    id: crypto.randomUUID(),
+    projectId: input.projectId,
+    orgId: project?.orgId ?? null,
+    fromUserId: user.id,
+    teamId: input.teamId,
+    message: message.slice(0, 1000),
+    tags: input.tags.map((t) => t.slice(0, 40)).slice(0, 6),
+    createdAt: now,
+    updatedAt: now,
+  };
+  await db.collection<Recommendation>("recommendations").insert(recommendation);
+  if (team.leadId) {
+    await notify({
+      userId: team.leadId,
+      type: "system",
+      title: "Your team was recommended",
+      body: `${user.name} recommended ${team.name}.`,
+      href: "/app/portfolio",
+      dedupeKey: `rec:${recommendation.id}`,
+    });
+  }
   return recommendation;
 }

@@ -8,6 +8,10 @@ import { getCalendarData, buildGanttRows } from "@/server/services/calendar";
 import { listMessages } from "@/server/services/messaging";
 import { listProjectResources } from "@/server/services/storage";
 import { listPolls } from "@/server/services/polls";
+import { listDiscussions } from "@/server/services/discussions";
+import { listTeams } from "@/server/services/teams";
+import { getProjectAnalytics } from "@/server/services/analytics";
+import { getCanvas } from "@/server/services/canvas";
 import { AppError } from "@/lib/errors";
 import { OverviewView } from "@/components/app/overview-view";
 import { ProjectHeader } from "@/components/app/project-header";
@@ -15,15 +19,22 @@ import { PlanView } from "@/components/app/plan-view";
 import { TasksView } from "@/components/app/tasks-view";
 import { CalendarView } from "@/components/app/calendar-view";
 import { ChatView } from "@/components/app/chat-view";
+import { DiscussionView } from "@/components/app/discussion-view";
+import { TeamsView } from "@/components/app/teams-view";
+import { AnalyticsView } from "@/components/app/analytics-view";
+import { CanvasView } from "@/components/app/canvas-view";
+import { MessageDock } from "@/components/app/message-dock";
 import { MembersView } from "@/components/app/members-view";
 import { ResourcesView } from "@/components/app/resources-view";
 import { PollsView } from "@/components/app/polls-view";
 import { ActivityView } from "@/components/app/activity-view";
 import { ProjectSettingsView } from "@/components/app/project-settings-view";
+import { ProjectLockScreen } from "@/components/app/project-lock-screen";
 import { AppealForm } from "@/components/app/appeal-form";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { ProjectAccent } from "@/components/theme/theme-provider";
 
 export const metadata: Metadata = { title: "Project" };
 
@@ -33,6 +44,10 @@ const TABS = [
   { key: "tasks", label: "Tasks" },
   { key: "calendar", label: "Calendar & Gantt" },
   { key: "chat", label: "Chat" },
+  { key: "discussion", label: "Discussion" },
+  { key: "teams", label: "Teams" },
+  { key: "insights", label: "Insights" },
+  { key: "canvas", label: "Canvas" },
   { key: "members", label: "Members" },
   { key: "resources", label: "Files" },
   { key: "polls", label: "Polls" },
@@ -55,6 +70,9 @@ export default async function ProjectWorkspacePage({
   try {
     bundle = await getProjectBundle(id, user);
   } catch (error) {
+    if (error instanceof AppError && error.code === "project_locked") {
+      return <ProjectLockScreen projectId={id} />;
+    }
     if (error instanceof AppError && error.code === "membership_suspended") {
       return (
         <div className="mx-auto max-w-xl space-y-4">
@@ -70,7 +88,7 @@ export default async function ProjectWorkspacePage({
               </p>
               <AppealForm projectId={id} />
               <Button variant="outline" asChild>
-                <Link href="/app">Back to dashboard</Link>
+                <Link href="/app">Back to console</Link>
               </Button>
             </CardContent>
           </Card>
@@ -100,7 +118,9 @@ export default async function ProjectWorkspacePage({
   const tab = TABS.some((t) => t.key === sp.tab) ? sp.tab! : "overview";
   const role = bundle.membership.role;
 
-  const canEditSettings = bundle.capabilities.includes("project.edit");
+  const isOwner = project.ownerId === user.id;
+  const canEditSettings = isOwner;
+  const canManageProject = bundle.capabilities.includes("project.edit");
   const canActivate = bundle.capabilities.includes("project.activate");
   const canDelete = bundle.capabilities.includes("project.delete");
   const canStatus = bundle.capabilities.includes("project.edit");
@@ -131,6 +151,44 @@ export default async function ProjectWorkspacePage({
   } else if (tab === "chat") {
     const messages = await listMessages(project.id, user);
     body = <ChatView projectId={project.id} messages={messages} currentUserId={user.id} canPost={bundle.capabilities.includes("chat.post")} />;
+  } else if (tab === "discussion") {
+    const discussions = await listDiscussions(project.id, user);
+    body = (
+      <DiscussionView
+        projectId={project.id}
+        posts={discussions}
+        currentUserId={user.id}
+        canPost={bundle.capabilities.includes("chat.post")}
+        leadership={["owner", "manager", "lead"].includes(role)}
+      />
+    );
+  } else if (tab === "teams") {
+    const teams = await listTeams(project.id, user);
+    body = (
+      <TeamsView
+        projectId={project.id}
+        bundle={bundle}
+        teams={teams}
+        canManage={canManageProject}
+        canDelegate={bundle.capabilities.includes("members.manage")}
+        subteamsAllowed={ctx.plan.entitlements.subteams}
+        assistantsAllowed={ctx.plan.entitlements.assistants}
+        teamsLimit={ctx.plan.limits.teamsPerProject}
+        planName={ctx.plan.name}
+      />
+    );
+  } else if (tab === "canvas") {
+    const canvas = await getCanvas(project.id, user);
+    body = <CanvasView projectId={project.id} initial={canvas} />;
+  } else if (tab === "insights") {
+    const analytics = await getProjectAnalytics(project.id, user);
+    body = (
+      <AnalyticsView
+        data={analytics}
+        allowed={ctx.plan.entitlements.advancedAnalytics}
+        planName={ctx.plan.name}
+      />
+    );
   } else if (tab === "members") {
     body = <MembersView bundle={bundle} currentUserId={user.id} />;
   } else if (tab === "resources") {
@@ -156,11 +214,12 @@ export default async function ProjectWorkspacePage({
   }
 
   return (
+    <ProjectAccent color={project.accentColor}>
     <div className="space-y-5">
       <ProjectHeader
         project={project}
         role={role}
-        canEdit={canEditSettings}
+        canEdit={canManageProject}
         canActivate={canActivate}
         canDelete={canDelete}
         canStatus={canStatus}
@@ -187,6 +246,8 @@ export default async function ProjectWorkspacePage({
       </nav>
 
       {body}
+      <MessageDock projectId={project.id} currentUserId={user.id} canPost={bundle.capabilities.includes("chat.post")} />
     </div>
+    </ProjectAccent>
   );
 }

@@ -47,6 +47,11 @@ export default async function ProfilePage({ params }: { params: Promise<{ id: st
   const shared = sharedMemberships
     .map((m) => ({ project: projectById.get(m.projectId), role: m.role }))
     .filter((entry): entry is { project: Project; role: ProjectMember["role"] } => Boolean(entry.project));
+  const orgRecommend =
+    !isSelf &&
+    Boolean(viewer.orgId) &&
+    viewer.orgId === target.orgId &&
+    ["owner", "admin", "supervisor"].includes(viewer.orgRole ?? "");
 
   const canView =
     isSelf ||
@@ -63,7 +68,7 @@ export default async function ProfilePage({ params }: { params: Promise<{ id: st
           description={`${VISIBILITY_COPY[target.profileVisibility]} Ask ${target.name.split(" ")[0]} to change their visibility if you need to see it.`}
           action={
             <Button variant="outline" asChild>
-              <Link href="/app">Back to dashboard</Link>
+              <Link href="/app">Back to console</Link>
             </Button>
           }
         />
@@ -121,11 +126,12 @@ export default async function ProfilePage({ params }: { params: Promise<{ id: st
               </Link>
             </Button>
           )}
-          {!isSelf && shared.length > 0 && (
+          {!isSelf && (shared.length > 0 || orgRecommend) && (
             <RecommendDialog
               toUserId={target.id}
               toName={target.name.split(" ")[0]}
               projects={shared.map(({ project }) => ({ id: project.id, title: project.title }))}
+              orgId={shared.length === 0 && orgRecommend ? viewer.orgId! : null}
             />
           )}
         </CardContent>

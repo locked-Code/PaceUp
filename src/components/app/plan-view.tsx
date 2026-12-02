@@ -3,7 +3,7 @@
 import * as React from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ChevronRight, Layers, Pencil, Plus, Trash2 } from "lucide-react";
+import { ChevronDown, ChevronRight, ChevronUp, GitBranch, Layers, ListTree, Pencil, Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import type { Batch, Phase } from "@/lib/types";
 import type { ProjectBundle } from "@/server/services/projects";
@@ -15,8 +15,11 @@ import { Progress } from "@/components/ui/controls";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { PriorityBadge, TaskStatusBadge, WorkStatusBadge } from "@/components/app/status-badges";
 import { StructureDialog } from "@/components/app/structure-dialog";
+import { TaskForm } from "@/components/app/task-form";
+import { OrganogramView } from "@/components/app/organogram-view";
 import { EmptyState } from "@/components/ui/empty-state";
-import { deleteBatchAction, deletePhaseAction } from "@/server/actions/projects";
+import { deleteBatchAction, deletePhaseAction, reorderUnitsAction } from "@/server/actions/projects";
+import { ScheduleWindow } from "@/components/app/countdown";
 
 type MemberWithUser = ProjectBundle["members"][number];
 
@@ -36,6 +39,23 @@ export function PlanView({
   });
   const [deleting, setDeleting] = React.useState<{ kind: "phase" | "batch"; id: string; title: string } | null>(null);
   const [busy, setBusy] = React.useState(false);
+  const [drag, setDrag] = React.useState<{ kind: "phase" | "batch"; id: string; parentId?: string } | null>(null);
+  const [dragOver, setDragOver] = React.useState<string | null>(null);
+  const [view, setView] = React.useState<"outline" | "organogram">("outline");
+  const [taskDialog, setTaskDialog] = React.useState<{ phase: Phase; batch: Batch } | null>(null);
+
+  async function reorder(kind: "phase" | "batch", ids: string[], from: number, to: number, parentId?: string) {
+    if (to < 0 || to >= ids.length || from === to) return;
+    const next = [...ids];
+    const [moved] = next.splice(from, 1);
+    next.splice(to, 0, moved);
+    const result = await reorderUnitsAction(project.id, kind, next, parentId);
+    if (!result.ok) toast.error(result.error);
+    else {
+      toast.success("Order updated.");
+      router.refresh();
+    }
+  }
 
   const sortedPhases = [...phases].sort((a, b) => a.order - b.order || a.startDate.localeCompare(b.startDate));
 
@@ -67,23 +87,45 @@ export function PlanView({
             {project.hierarchyLabels.level1} → {project.hierarchyLabels.level2} → Task. Three levels, always.
           </p>
         </div>
-        {canManage && (
-          <div className="flex gap-2">
-            <Button size="sm" variant="outline" onClick={() => setPhaseDialog({ open: true, item: null })}>
-              <Plus /> {project.hierarchyLabels.level1}
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex rounded-[4px] border border-border bg-muted/60 p-0.5">
+            <Button
+              size="sm"
+              variant={view === "outline" ? "secondary" : "ghost"}
+              onClick={() => setView("outline")}
+              aria-pressed={view === "outline"}
+            >
+              <ListTree /> Indented
             </Button>
             <Button
               size="sm"
-              disabled={sortedPhases.length === 0}
-              onClick={() => setBatchDialog({ open: true, item: null, parentPhase: sortedPhases[0] ?? null })}
+              variant={view === "organogram" ? "secondary" : "ghost"}
+              onClick={() => setView("organogram")}
+              aria-pressed={view === "organogram"}
             >
-              <Plus /> {project.hierarchyLabels.level2}
+              <GitBranch /> Organogram
             </Button>
           </div>
-        )}
+          {canManage && (
+            <>
+              <Button size="sm" variant="outline" onClick={() => setPhaseDialog({ open: true, item: null })}>
+                <Plus /> {project.hierarchyLabels.level1}
+              </Button>
+              <Button
+                size="sm"
+                disabled={sortedPhases.length === 0}
+                onClick={() => setBatchDialog({ open: true, item: null, parentPhase: sortedPhases[0] ?? null })}
+              >
+                <Plus /> {project.hierarchyLabels.level2}
+              </Button>
+            </>
+          )}
+        </div>
       </div>
 
-      {sortedPhases.length === 0 ? (
+      {view === "organogram" ? (
+        <OrganogramView bundle={bundle} />
+      ) : sortedPhases.length === 0 ? (
         <EmptyState
           icon={<Layers className="size-5" />}
           title={`No ${project.hierarchyLabels.level1.toLowerCase()}s yet`}
@@ -98,7 +140,7 @@ export function PlanView({
         />
       ) : (
         <div className="space-y-3">
-          {sortedPhases.map((phase) => {
+          {sortedPhases.map((phase, phaseIndex) => {
             const phaseBatches = batches
               .filter((b) => b.phaseId === phase.id)
               .sort((a, b) => a.order - b.order || a.startDate.localeCompare(b.startDate));
@@ -107,26 +149,76 @@ export function PlanView({
             const responsible = members.find((m) => m.userId === phase.responsibleId)?.user;
 
             return (
-              <Card key={phase.id}>
+              <Card
+                key={phase.id}
+                draggable={canManage}
+                onDragStart={() => setDrag({ kind: "phase", id: phase.id })}
+                onDragEnd={() => {
+                  setDrag(null);
+                  setDragOver(null);
+                }}
+                onDragOver={(event) => {
+                  if (drag?.kind !== "phase" || drag.id === phase.id) return;
+                  event.preventDefault();
+                  setDragOver(phase.id);
+                }}
+                onDragLeave={() => setDragOver((current) => (current === phase.id ? null : current))}
+                onDrop={(event) => {
+                  event.preventDefault();
+                  setDragOver(null);
+                  if (drag?.kind !== "phase" || drag.id === phase.id) return;
+                  const ids = sortedPhases.map((p) => p.id);
+                  void reorder("phase", ids, ids.indexOf(drag.id), ids.indexOf(phase.id));
+                  setDrag(null);
+                }}
+                className={dragOver === phase.id ? "border-primary ring-2 ring-primary/20" : undefined}
+              >
                 <CardHeader className="gap-2 border-b border-border/70 pb-3">
                   <div className="flex flex-wrap items-start justify-between gap-2">
                     <div className="min-w-0 space-y-1">
                       <div className="flex flex-wrap items-center gap-2">
+                        <span className="rounded-[3px] bg-muted px-1.5 py-0.5 text-[10.5px] font-semibold uppercase tracking-wide text-muted-foreground">
+                          {project.hierarchyLabels.level1} {phaseIndex + 1}
+                        </span>
                         <CardTitle className="text-[14px]">{phase.title}</CardTitle>
                         <WorkStatusBadge status={phase.status} />
                         <PriorityBadge priority={phase.priority} />
+                        {phase.parallel && <span className="text-[10px] text-sky-600 dark:text-sky-300">parallel</span>}
                       </div>
                       <p className="text-[11px] text-muted-foreground">
-                        {formatDate(phase.startDate, "MMM d")} – {formatDate(phase.endDate, "MMM d, yyyy")}
+                        {formatDate(phase.startDate, "MMM d, HH:mm")} – {formatDate(phase.endDate, "MMM d, HH:mm")}
                         {responsible ? ` · ${responsible.name}` : ""} · {phaseBatches.length}{" "}
                         {project.hierarchyLabels.level2.toLowerCase()}
                         {phaseBatches.length === 1 ? "" : "es"} · {phaseTaskList.length} tasks
                       </p>
+                      <ScheduleWindow start={phase.startDate} end={phase.endDate} />
                       {phase.description && <p className="text-[12px] text-muted-foreground">{phase.description}</p>}
                     </div>
                     <div className="flex items-center gap-1">
                       {canManage && (
                         <>
+                          <Button
+                            variant="ghost"
+                            size="icon-sm"
+                            disabled={phaseIndex === 0}
+                            aria-label="Move phase up"
+                            onClick={() =>
+                              reorder("phase", sortedPhases.map((p) => p.id), phaseIndex, phaseIndex - 1)
+                            }
+                          >
+                            <ChevronUp />
+                          </Button>
+                          <Button
+                            variant="ghost"
+                            size="icon-sm"
+                            disabled={phaseIndex === sortedPhases.length - 1}
+                            aria-label="Move phase down"
+                            onClick={() =>
+                              reorder("phase", sortedPhases.map((p) => p.id), phaseIndex, phaseIndex + 1)
+                            }
+                          >
+                            <ChevronDown />
+                          </Button>
                           <Button
                             variant="ghost"
                             size="icon-sm"
@@ -170,23 +262,87 @@ export function PlanView({
                     </p>
                   ) : (
                     <ul className="space-y-2">
-                      {phaseBatches.map((batch) => {
+                      {phaseBatches.map((batch, batchIndex) => {
                         const batchTaskList = tasks.filter((t) => t.batchId === batch.id);
                         const approved = batchTaskList.filter((t) => t.status === "approved").length;
                         const batchProgress = containerProgress(batchTaskList);
                         return (
-                          <li key={batch.id} className="rounded-[4px] border border-border/80 bg-muted/20 p-2.5">
+                          <li
+                            key={batch.id}
+                            draggable={canManage}
+                            onDragStart={() => setDrag({ kind: "batch", id: batch.id, parentId: phase.id })}
+                            onDragEnd={() => {
+                              setDrag(null);
+                              setDragOver(null);
+                            }}
+                            onDragOver={(event) => {
+                              if (drag?.kind !== "batch" || drag.parentId !== phase.id || drag.id === batch.id) return;
+                              event.preventDefault();
+                              event.stopPropagation();
+                              setDragOver(batch.id);
+                            }}
+                            onDrop={(event) => {
+                              event.preventDefault();
+                              event.stopPropagation();
+                              setDragOver(null);
+                              if (drag?.kind !== "batch" || drag.parentId !== phase.id || drag.id === batch.id) return;
+                              const ids = phaseBatches.map((b) => b.id);
+                              void reorder("batch", ids, ids.indexOf(drag.id), ids.indexOf(batch.id), phase.id);
+                              setDrag(null);
+                            }}
+                            className={`rounded-[4px] border bg-muted/20 p-2.5 ${dragOver === batch.id ? "border-primary ring-2 ring-primary/20" : "border-border/80"}`}
+                          >
                             <div className="flex flex-wrap items-center gap-2">
                               <ChevronRight className="size-3.5 shrink-0 text-muted-foreground" />
+                              <span className="rounded-[3px] bg-muted px-1 py-0.5 text-[9.5px] font-semibold uppercase tracking-wide text-muted-foreground">
+                                {project.hierarchyLabels.level2} {batchIndex + 1}
+                              </span>
                               <span className="text-[13px] font-medium">{batch.title}</span>
                               <WorkStatusBadge status={batch.status} />
+                              <ScheduleWindow start={batch.startDate} end={batch.endDate} />
                               <span className="text-[11px] text-muted-foreground">
-                                {formatDate(batch.startDate, "MMM d")} – {formatDate(batch.endDate, "MMM d")}
+                                {formatDate(batch.startDate, "MMM d, HH:mm")} – {formatDate(batch.endDate, "MMM d, HH:mm")}
                               </span>
                               <span className="ml-auto text-[11px] text-muted-foreground">
                                 {approved}/{batchTaskList.length} approved
                               </span>
                               <div className="flex items-center gap-0.5">
+                                {canManage && (
+                                  <>
+                                    <Button
+                                      variant="ghost"
+                                      size="icon-sm"
+                                      disabled={batchIndex === 0}
+                                      aria-label="Move batch up"
+                                      onClick={() =>
+                                        reorder("batch", phaseBatches.map((b) => b.id), batchIndex, batchIndex - 1, phase.id)
+                                      }
+                                    >
+                                      <ChevronUp />
+                                    </Button>
+                                    <Button
+                                      variant="ghost"
+                                      size="icon-sm"
+                                      disabled={batchIndex === phaseBatches.length - 1}
+                                      aria-label="Move batch down"
+                                      onClick={() =>
+                                        reorder("batch", phaseBatches.map((b) => b.id), batchIndex, batchIndex + 1, phase.id)
+                                      }
+                                    >
+                                      <ChevronDown />
+                                    </Button>
+                                  </>
+                                )}
+                                {capabilities.includes("task.create") && (
+                                  <Button
+                                    variant="ghost"
+                                    size="icon-sm"
+                                    aria-label={`Add task to ${batch.title}`}
+                                    onClick={() => setTaskDialog({ phase, batch })}
+                                  >
+                                    <Plus />
+                                  </Button>
+                                )}
                                 <Button variant="ghost" size="icon-sm" asChild aria-label="View tasks">
                                   <Link href={`/app/projects/${project.id}?tab=tasks&phase=${phase.id}&batch=${batch.id}`}>
                                     <ChevronRight />
@@ -218,7 +374,7 @@ export function PlanView({
                               <>
                                 <Progress className="mt-2" value={batchProgress} />
                                 <div className="mt-2 flex flex-wrap gap-1.5">
-                                  {batchTaskList.slice(0, 6).map((task) => (
+                                  {batchTaskList.slice(0, 6).map((task, taskIndex) => (
                                     <Link
                                       key={task.id}
                                       href={`/app/projects/${project.id}?tab=tasks&task=${task.id}`}
@@ -226,6 +382,7 @@ export function PlanView({
                                       title={task.title}
                                     >
                                       <span className={`size-1.5 rounded-full ${task.status === "approved" ? "bg-emerald-500" : task.status === "in_progress" ? "bg-primary" : task.status === "blocked" ? "bg-red-500" : "bg-muted-foreground/50"}`} />
+                                      <span className="font-medium text-muted-foreground">Task {taskIndex + 1}</span>
                                       <span className="max-w-[160px] truncate">{task.title}</span>
                                     </Link>
                                   ))}
@@ -278,6 +435,34 @@ export function PlanView({
         siblings={batchDialog.parentPhase ? batches.filter((b) => b.phaseId === batchDialog.parentPhase!.id) : batches}
         members={members as MemberWithUser[]}
       />
+
+      <Dialog open={Boolean(taskDialog)} onOpenChange={(open) => !open && setTaskDialog(null)}>
+        <DialogContent className="max-w-xl">
+          <DialogHeader>
+            <DialogTitle>New task</DialogTitle>
+            <DialogDescription>
+              {taskDialog
+                ? `Added under ${taskDialog.batch.title} in ${taskDialog.phase.title}. The window must stay inside the batch.`
+                : "Tasks are created as backlog."}
+            </DialogDescription>
+          </DialogHeader>
+          {taskDialog && (
+            <TaskForm
+              project={project}
+              phases={phases}
+              batches={batches}
+              tasks={tasks}
+              members={members as MemberWithUser[]}
+              defaultPhaseId={taskDialog.phase.id}
+              defaultBatchId={taskDialog.batch.id}
+              onSaved={() => {
+                setTaskDialog(null);
+                router.refresh();
+              }}
+            />
+          )}
+        </DialogContent>
+      </Dialog>
 
       <Dialog open={Boolean(deleting)} onOpenChange={(open) => !open && setDeleting(null)}>
         <DialogContent>

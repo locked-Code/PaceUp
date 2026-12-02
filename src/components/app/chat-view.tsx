@@ -2,14 +2,14 @@
 
 import * as React from "react";
 import { useRouter } from "next/navigation";
-import { CornerUpLeft, Pencil, Send, Trash2, X } from "lucide-react";
+import { ArrowDownWideNarrow, ArrowUpNarrowWide, Copy, CornerUpLeft, Pencil, Send, Trash2, X } from "lucide-react";
 import { toast } from "sonner";
 import type { MessageView } from "@/server/services/messaging";
 import { formatDateTime } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
-import { Textarea } from "@/components/ui/input";
+import { Textarea, Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
-import { UserAvatar } from "@/components/ui/avatar";
+import { PresenceAvatar } from "@/components/app/presence-avatar";
 import {
   deleteMessageAction,
   editMessageAction,
@@ -38,7 +38,20 @@ export function ChatView({
   const [replyTo, setReplyTo] = React.useState<MessageView | null>(null);
   const [editing, setEditing] = React.useState<MessageView | null>(null);
   const [editDraft, setEditDraft] = React.useState("");
+  const [sort, setSort] = React.useState<"oldest" | "newest">("oldest");
+  const [filter, setFilter] = React.useState("");
   const endRef = React.useRef<HTMLDivElement>(null);
+
+  const visible = React.useMemo(() => {
+    const needle = filter.trim().toLowerCase();
+    const filtered = needle
+      ? messages.filter(
+          (message) =>
+            message.body.toLowerCase().includes(needle) || message.authorName.toLowerCase().includes(needle)
+        )
+      : messages;
+    return sort === "oldest" ? filtered : [...filtered].reverse();
+  }, [messages, filter, sort]);
 
   React.useEffect(() => {
     void markMessagesReadAction(projectId);
@@ -103,21 +116,73 @@ export function ChatView({
             are tracked
           </p>
         </div>
-        <Badge variant="muted">Team only</Badge>
+        <div className="flex items-center gap-2">
+          <Input
+            value={filter}
+            onChange={(event) => setFilter(event.target.value)}
+            placeholder="Filter messages…"
+            aria-label="Filter messages"
+            className="hidden h-8 w-40 text-[12px] sm:block"
+          />
+          <div className="inline-flex rounded-[4px] border border-border bg-muted p-0.5">
+            <button
+              type="button"
+              onClick={() => setSort("oldest")}
+              aria-pressed={sort === "oldest"}
+              aria-label="Oldest first"
+              className={cn(
+                "grid size-6 place-items-center rounded-[3px]",
+                sort === "oldest" ? "bg-card text-foreground shadow-sm" : "text-muted-foreground"
+              )}
+            >
+              <ArrowUpNarrowWide className="size-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setSort("newest")}
+              aria-pressed={sort === "newest"}
+              aria-label="Newest first"
+              className={cn(
+                "grid size-6 place-items-center rounded-[3px]",
+                sort === "newest" ? "bg-card text-foreground shadow-sm" : "text-muted-foreground"
+              )}
+            >
+              <ArrowDownWideNarrow className="size-3.5" />
+            </button>
+          </div>
+          <Badge variant="muted">Team only</Badge>
+        </div>
       </div>
 
-      <div className="flex-1 space-y-3 overflow-y-auto p-4">
+      <div className="scroll-fade flex-1 space-y-3 overflow-y-auto p-4">
         {messages.length === 0 && (
           <p className="py-10 text-center text-[12px] text-muted-foreground">
             No messages yet. Say hello and share where work stands.
           </p>
         )}
-        {messages.map((message) => {
+        {visible.length === 0 && messages.length > 0 && (
+          <p className="py-10 text-center text-[12px] text-muted-foreground">No message matches “{filter.trim()}”.</p>
+        )}
+        {visible.map((message, index) => {
           const mine = message.authorId === currentUserId;
           const seen = message.readBy.filter((id) => id !== message.authorId).length;
+          const day = new Date(message.createdAt).toDateString();
+          const previousDay = index > 0 ? new Date(visible[index - 1].createdAt).toDateString() : null;
+          const showDay = day !== previousDay;
           return (
-            <div key={message.id} className={cn("group flex gap-2.5", mine && "flex-row-reverse")}>
-              <UserAvatar name={message.authorName} src={message.authorAvatar} size={28} className="mt-0.5" />
+            <React.Fragment key={message.id}>
+              {showDay && (
+                <p className="sticky top-0 z-10 mx-auto w-fit rounded-full border border-border bg-card px-2.5 py-0.5 text-[10px] font-medium text-muted-foreground">
+                  {new Date(message.createdAt).toLocaleDateString("en-US", {
+                    weekday: "short",
+                    month: "short",
+                    day: "numeric",
+                    year: "numeric",
+                  })}
+                </p>
+              )}
+              <div id={`message-${message.id}`} className={cn("group flex gap-2.5", mine && "flex-row-reverse")}>
+              <PresenceAvatar userId={message.authorId} name={message.authorName} src={message.authorAvatar} size={28} className="mt-0.5" />
               <div className={cn("max-w-[78%] space-y-1", mine && "items-end text-right")}>
                 <p className="text-[10px] text-muted-foreground">
                   <span className="font-medium text-foreground">{message.authorName}</span> ·{" "}
@@ -190,6 +255,24 @@ export function ChatView({
                       >
                         <CornerUpLeft className="size-3" />
                       </button>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          try {
+                            await navigator.clipboard.writeText(
+                              `${message.authorName}: ${message.body}\n${window.location.origin}${window.location.pathname}#message-${message.id}`
+                            );
+                            toast.success("Message copied with its link.");
+                          } catch {
+                            toast.error("Clipboard is unavailable in this browser.");
+                          }
+                        }}
+                        className="rounded-[3px] p-1 text-muted-foreground hover:bg-muted"
+                        aria-label="Copy message and link"
+                        title="Copy message and link"
+                      >
+                        <Copy className="size-3" />
+                      </button>
                       {mine && (
                         <>
                           <button
@@ -218,7 +301,8 @@ export function ChatView({
                   <span className="ml-1 text-[9px] text-muted-foreground">{seen > 0 ? `Seen by ${seen}` : ""}</span>
                 </div>
               </div>
-            </div>
+              </div>
+            </React.Fragment>
           );
         })}
         <div ref={endRef} />

@@ -9,6 +9,8 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Progress } from "@/components/ui/controls";
 import { ProjectStatusBadge } from "@/components/app/status-badges";
+import { JoinScanner } from "@/components/app/join-scanner";
+import { JoinCodeEntry } from "@/components/app/join-code-entry";
 import { cn, formatDate, formatMoney } from "@/lib/utils";
 import { PROJECT_STATUS_META } from "@/lib/constants";
 
@@ -51,11 +53,15 @@ export default async function ProjectsPage({
         title="Projects"
         description="Every project you are an active member of. Draft projects stay invisible to work tracking until activated."
         actions={
-          <Button asChild>
-            <Link href="/app/projects/new">
-              <Plus /> New project
-            </Link>
-          </Button>
+          <div className="flex flex-wrap gap-2">
+            <JoinScanner />
+            <JoinCodeEntry className="hidden sm:inline-flex" />
+            <Button asChild>
+              <Link href="/app/projects/new">
+                <Plus /> New project
+              </Link>
+            </Button>
+          </div>
         }
       />
 
@@ -102,11 +108,21 @@ export default async function ProjectsPage({
                 <CardHeader className="gap-2">
                   <div className="flex items-start justify-between gap-2">
                     <div className="flex min-w-0 items-start gap-2">
-                      <span
-                        className="mt-1 size-2.5 shrink-0 rounded-[2px]"
-                        style={{ backgroundColor: project.accentColor }}
-                        aria-hidden
-                      />
+                      {project.logoDataUrl ? (
+                        <img
+                          src={project.logoDataUrl}
+                          alt=""
+                          width={32}
+                          height={32}
+                          className="mt-0.5 size-8 shrink-0 rounded-[6px] border border-border object-cover"
+                        />
+                      ) : (
+                        <span
+                          className="mt-1 size-2.5 shrink-0 rounded-[2px]"
+                          style={{ backgroundColor: project.accentColor }}
+                          aria-hidden
+                        />
+                      )}
                       <div className="min-w-0">
                         <CardTitle className="line-clamp-2 group-hover:text-primary">{project.title}</CardTitle>
                         <p className="mt-1 line-clamp-2 text-[12px] text-muted-foreground">{project.description}</p>

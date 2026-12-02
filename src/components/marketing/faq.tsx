@@ -1,17 +1,17 @@
 import { ChevronDown } from "lucide-react";
 
-const FAQS = [
+export const FAQS = [
   {
     q: "What is PaceUp?",
     a: "PaceUp is a project management and collaboration platform for individuals, freelancers and teams. It combines a consistent phase → batch → task hierarchy, task assignment and review approvals, a project calendar, real-time messaging, media resources with storage quotas, portfolios and optional AI assistance in one workspace.",
   },
   {
     q: "Is there a free plan?",
-    a: "Yes. The Free plan includes core project planning, invitations, task assignment and approvals, a basic calendar, text collaboration, basic reporting and 15 MB of media storage. Limits for projects, members, tasks and AI assists are shown in the app and on the pricing page. Paid plans and independent storage packages are available when you need more.",
+    a: "Yes. The Free plan is permanent: 2 projects with up to 3 members each, 20 MB of file storage and 20 AI assists per month, no card required. A new device also gets a one-time 7-day trial that allows a 3rd project creation and a few extra AI assists. Paid plans add more projects, storage, project chat and advanced planning. A second trial is blocked by account, device and payment history.",
   },
   {
     q: "How does storage work?",
-    a: "Media files are stored through Cloudinary using signed server-side uploads. Every account has a media storage allowance — 15 MB on Free — and PaceUp checks capacity before authorizing an upload, verifies the uploaded size, and blocks new uploads at 100% until you upgrade, purchase additional capacity, or delete files. Storage packages are billed separately from your platform plan, and you are never silently charged for overages.",
+    a: "Files are stored in secure cloud storage and served through short-lived signed links. The Free plan includes 20 MB; Pro includes 100 MB, Premium 1 GB and Max 10 GB, with optional add-on packages. PaceUp checks the project owner's remaining capacity on the server before every upload and blocks new uploads at 100% until you upgrade, buy more capacity or delete files. You are never silently charged for overages.",
   },
   {
     q: "What happens when a paid plan or storage package expires?",
@@ -23,7 +23,7 @@ const FAQS = [
   },
   {
     q: "Which payment methods are supported?",
-    a: "Checkout is provider-independent. Flutterwave supports eligible card and mobile-money payments in supported countries. Global merchant-of-record checkout through Paddle or FastSpring is available after successful merchant onboarding and approval. Provider availability, currencies and recurring support vary — the actual payment currency and method are shown at checkout. Mobile-money recurring billing is never promised unless the provider supports recurring authorization.",
+    a: "Flutterwave is the only payment provider. You choose card, mobile money, bank transfer or USSD before paying; card adds a 6% processing fee and the other methods add 3%, calculated and shown separately so PaceUp still receives the plan amount. Flutterwave supports eligible payments in supported countries. We do not store card details, and because there is no saved card mandate, renewals are not charged automatically — you receive a reminder and a grace window to pay.",
   },
   {
     q: "Can my team work across countries and time zones?",

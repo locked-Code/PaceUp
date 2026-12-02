@@ -4,11 +4,15 @@ import { getCurrentUser } from "@/lib/auth/session";
 import { SUPPORT_EMAIL } from "@/lib/constants";
 import { ContactForm } from "@/components/marketing/contact-form";
 import { PageHeader } from "@/components/ui/empty-state";
+import { pageMetadata } from "@/lib/seo";
 
-export const metadata: Metadata = {
-  title: "Contact PaceUp",
-  description: "Contact the PaceUp team about your account, billing, storage, privacy or security.",
-};
+export const metadata: Metadata = pageMetadata({
+  title: "Contact",
+  description:
+    "Contact the PaceUp team about your account, billing, storage, privacy or security. Support replies within one business day.",
+  path: "/contact",
+  keywords: ["PaceUp support", "contact PaceUp", "billing help", "security report"],
+});
 
 export default async function ContactPage() {
   const user = await getCurrentUser();

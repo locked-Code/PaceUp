@@ -9,11 +9,9 @@
     "start": "next start",
     "lint": "next lint",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run",
-    "test:watch": "vitest",
-    "test:e2e": "playwright test",
-    "db:seed": "tsx scripts/seed.ts",
-    "db:reset": "tsx scripts/reset.ts"
+    "db:seed": "node --env-file-if-exists=.env.local --import tsx scripts/seed.ts",
+    "db:reset": "node --env-file-if-exists=.env.local --import tsx scripts/reset.ts",
+    "admin:grant": "node --env-file-if-exists=.env.local --import tsx scripts/grant-admin.ts"
   },
   "dependencies": {
     "@hookform/resolvers": "^5.2.2",
@@ -30,7 +28,6 @@
     "@radix-ui/react-slot": "^1.2.3",
     "@radix-ui/react-switch": "^1.2.6",
     "@radix-ui/react-tabs": "^1.1.13",
-    "@radix-ui/react-tooltip": "^1.2.8",
     "@tiptap/extension-link": "2.27.3",
     "@tiptap/extension-placeholder": "2.27.3",
     "@tiptap/extension-table": "2.27.3",
@@ -42,6 +39,8 @@
     "@tiptap/pm": "2.27.3",
     "@tiptap/react": "2.27.3",
     "@tiptap/starter-kit": "2.27.3",
+    "@types/qrcode": "^1.5.6",
+    "aws4fetch": "^1.0.20",
     "bcryptjs": "^3.0.2",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
@@ -50,9 +49,12 @@
     "firebase-admin": "^13.5.0",
     "geist": "^1.5.1",
     "jose": "^6.1.0",
+    "jsqr": "^1.4.0",
     "leaflet": "^1.9.4",
+    "libphonenumber-js": "^1.13.17",
     "lucide-react": "^0.545.0",
     "next": "15.5.29",
+    "qrcode": "^1.5.4",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
     "react-hook-form": "^7.65.0",
@@ -65,7 +67,6 @@
     "zod": "^3.25.76"
   },
   "devDependencies": {
-    "@playwright/test": "^1.56.0",
     "@types/bcryptjs": "^2.4.6",
     "@types/leaflet": "^1.9.21",
     "@types/node": "^24.7.0",
@@ -78,7 +79,6 @@
     "postcss": "^8.5.6",
     "tailwindcss": "^3.4.19",
     "tsx": "^4.20.6",
-    "typescript": "^5.9.3",
-    "vitest": "^3.2.4"
+    "typescript": "^5.9.3"
   }
 }

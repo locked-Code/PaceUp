@@ -7,8 +7,11 @@ import { PageHeader, Stat, EmptyState } from "@/components/ui/empty-state";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/controls";
+import { UserAvatar } from "@/components/ui/avatar";
 import { Alert } from "@/components/ui/alert";
 import { DashboardTour } from "@/components/app/dashboard-tour";
+import { SponsorCard } from "@/components/app/sponsor-card";
+import { flagOverdueDeadlines } from "@/server/services/notifications";
 import { TaskStatusBadge, ProjectStatusBadge } from "@/components/app/status-badges";
 import { formatBytes, formatDate, isOverdue, relativeDayLabel, timeAgo } from "@/lib/utils";
 import type { ProjectRole } from "@/lib/types";
@@ -37,6 +40,7 @@ function greeting(timeZone: string): string {
 export default async function DashboardPage() {
   const user = await requireUser();
   const [data, ctx, platform] = await Promise.all([getDashboardData(user), getEntitlements(user), getPlatformSettings()]);
+  void flagOverdueDeadlines(user.id);
   const tourRole = data.summaries.reduce<ProjectRole | null>(
     (best, summary) => (best && ROLE_RANK[best] >= ROLE_RANK[summary.role] ? best : summary.role),
     null
@@ -267,11 +271,21 @@ export default async function DashboardPage() {
                       className="group rounded-lg border border-border bg-background p-3.5 transition-colors hover:border-primary/40"
                     >
                       <div className="flex items-start gap-2">
-                        <span
-                          className="mt-0.5 size-2.5 shrink-0 rounded-[2px]"
-                          style={{ backgroundColor: project.accentColor }}
-                          aria-hidden
-                        />
+                        {project.logoDataUrl ? (
+                          <img
+                            src={project.logoDataUrl}
+                            alt=""
+                            width={28}
+                            height={28}
+                            className="mt-0.5 size-7 shrink-0 rounded-[5px] border border-border object-cover"
+                          />
+                        ) : (
+                          <span
+                            className="mt-0.5 size-2.5 shrink-0 rounded-[2px]"
+                            style={{ backgroundColor: project.accentColor }}
+                            aria-hidden
+                          />
+                        )}
                         <div className="min-w-0 flex-1">
                           <p className="truncate text-[13px] font-semibold group-hover:text-primary">{project.title}</p>
                           <p className="mt-0.5 text-[11px] capitalize text-muted-foreground">
@@ -295,6 +309,7 @@ export default async function DashboardPage() {
         </div>
 
         <div className="space-y-5">
+          {ctx.plan.slug === "free" && <SponsorCard settings={platform} />}
           <Card>
             <CardHeader>
               <CardTitle>Storage</CardTitle>
@@ -372,7 +387,11 @@ export default async function DashboardPage() {
                 <ul className="space-y-3">
                   {data.activity.map((event) => (
                     <li key={event.id} className="flex gap-2.5">
-                      <span className="mt-1.5 size-1.5 shrink-0 rounded-full bg-primary/60" />
+                      {event.actorName ? (
+                        <UserAvatar name={event.actorName} size={22} className="mt-0.5" />
+                      ) : (
+                        <span className="mt-1.5 size-1.5 shrink-0 rounded-full bg-primary/60" />
+                      )}
                       <div className="min-w-0 flex-1">
                         <p className="text-[12px] leading-5 text-foreground/90">{event.summary}</p>
                         <p className="text-[10px] text-muted-foreground">{timeAgo(event.createdAt)}</p>

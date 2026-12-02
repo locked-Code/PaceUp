@@ -18,6 +18,7 @@ import {
 } from "date-fns";
 import { CalendarDays, ChevronLeft, ChevronRight } from "lucide-react";
 import type { GlobalCalendarData, GlobalCalendarRow } from "@/server/services/calendar";
+import type { Task } from "@/lib/types";
 import { dateOnly } from "@/lib/scheduling";
 import { TASK_STATUS_META } from "@/lib/constants";
 import { cn, formatDate, isOverdue, relativeDayLabel } from "@/lib/utils";
@@ -30,12 +31,51 @@ import { TaskStatusBadge } from "@/components/app/status-badges";
 type Mode = "month" | "week" | "agenda";
 const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
+const STATUS_LABEL: Record<string, string> = {
+  completed: "completed",
+  in_progress: "in progress",
+  not_started: "not started",
+  pending: "pending",
+};
+
+function statusLabel(row: GlobalCalendarRow) {
+  if (row.kind === "task") return TASK_STATUS_META[row.status as Task["status"]]?.label ?? row.status;
+  if (row.kind === "todo") return row.status === "completed" ? "done" : isOverdue(row.endDate) ? "overdue" : "open";
+  return STATUS_LABEL[row.status] ?? row.status.replace("_", " ");
+}
+
+function rowHref(row: GlobalCalendarRow) {
+  if (row.kind === "todo") return "/app/todos";
+  if (row.kind === "task") return `/app/projects/${row.projectId}?tab=tasks&task=${row.id}`;
+  return `/app/projects/${row.projectId}?tab=plan`;
+}
+
 function rowTone(row: GlobalCalendarRow) {
+  if (row.kind === "todo") {
+    if (row.status === "completed") return "border-emerald-500/30 bg-emerald-500/12 text-emerald-800 dark:text-emerald-200";
+    if (isOverdue(row.endDate)) return "border-amber-500/30 bg-amber-500/12 text-amber-900 dark:text-amber-200";
+    return "border-slate-500/30 bg-slate-500/10 text-slate-700 dark:text-slate-200";
+  }
+  if (row.kind !== "task") {
+    if (row.status === "completed") return "border-emerald-500/30 bg-emerald-500/12 text-emerald-800 dark:text-emerald-200";
+    if (row.status === "blocked") return "border-red-500/30 bg-red-500/12 text-red-800 dark:text-red-200";
+    if (row.status === "in_progress") return "border-primary/25 bg-primary/8 text-primary";
+    return "border-sky-500/30 bg-sky-500/10 text-sky-800 dark:text-sky-200";
+  }
   if (row.status === "approved") return "border-emerald-500/30 bg-emerald-500/12 text-emerald-800 dark:text-emerald-200";
   if (row.status === "blocked") return "border-red-500/30 bg-red-500/12 text-red-800 dark:text-red-200";
   if (row.status === "submitted") return "border-violet-500/30 bg-violet-500/12 text-violet-800 dark:text-violet-200";
   if (isOverdue(row.endDate, row.status)) return "border-amber-500/30 bg-amber-500/12 text-amber-900 dark:text-amber-200";
   return "border-primary/25 bg-primary/8 text-primary";
+}
+
+function RowStatus({ row }: { row: GlobalCalendarRow }) {
+  if (row.kind === "task") return <TaskStatusBadge status={row.status as Task["status"]} />;
+  return (
+    <Badge variant={row.status === "completed" ? "success" : row.kind === "todo" ? "muted" : "info"}>
+      {statusLabel(row)}
+    </Badge>
+  );
 }
 
 export function GlobalCalendarView({ data, currentUserId }: { data: GlobalCalendarData; currentUserId: string }) {
@@ -151,8 +191,9 @@ export function GlobalCalendarView({ data, currentUserId }: { data: GlobalCalend
       </div>
 
       <p className="text-[11px] text-muted-foreground">
-        Tasks appear on their due date. Drag-and-drop rescheduling lives in each project’s calendar, where the server
-        validates the move against that project’s phase and batch windows.
+        Tasks, phases, batches and your private to-dos share one calendar. Each day shows planned hours from task
+        estimates. Drag-and-drop rescheduling lives in each project’s calendar, where the server validates the move
+        against that project’s phase and batch windows.
       </p>
 
       {mode === "agenda" ? (
@@ -171,13 +212,13 @@ export function GlobalCalendarView({ data, currentUserId }: { data: GlobalCalend
                   {dayRows.map((row) => (
                     <li key={`${row.id}-${day}`}>
                       <Link
-                        href={`/app/projects/${row.projectId}?tab=tasks&task=${row.id}`}
+                        href={rowHref(row)}
                         className="flex flex-wrap items-center gap-2 rounded-[4px] border border-border bg-card px-3 py-2 text-[12px] hover:bg-muted/50"
                       >
                         <span className="size-2 rounded-[2px]" style={{ backgroundColor: row.projectAccent }} aria-hidden />
                         <span className="min-w-0 flex-1 truncate font-medium">{row.title}</span>
                         <span className="truncate text-[11px] text-muted-foreground">{row.projectTitle}</span>
-                        <TaskStatusBadge status={row.status} />
+                        <RowStatus row={row} />
                       </Link>
                     </li>
                   ))}
@@ -200,6 +241,7 @@ export function GlobalCalendarView({ data, currentUserId }: { data: GlobalCalend
               const dayKey = format(day, "yyyy-MM-dd");
               const dayRows = byDay.get(dayKey) ?? [];
               const muted = mode === "month" && !isSameMonth(day, anchor);
+              const dayHours = dayRows.reduce((sum, row) => sum + (row.hours ?? 0), 0);
               return (
                 <div
                   key={dayKey}
@@ -209,26 +251,34 @@ export function GlobalCalendarView({ data, currentUserId }: { data: GlobalCalend
                     isToday(day) && "bg-primary/[0.04]"
                   )}
                 >
-                  <div
-                    className={cn(
-                      "mb-1 flex size-5 items-center justify-center rounded-full text-[10px] font-medium",
-                      isToday(day) && "bg-primary text-primary-foreground"
+                  <div className="mb-1 flex items-center justify-between gap-1">
+                    <div
+                      className={cn(
+                        "flex size-5 items-center justify-center rounded-full text-[10px] font-medium",
+                        isToday(day) && "bg-primary text-primary-foreground"
+                      )}
+                    >
+                      {format(day, "d")}
+                    </div>
+                    {dayHours > 0 && (
+                      <span className="rounded-[3px] bg-muted px-1 py-0.5 text-[9px] font-medium text-muted-foreground">
+                        {dayHours % 1 === 0 ? dayHours : dayHours.toFixed(1)}h
+                      </span>
                     )}
-                  >
-                    {format(day, "d")}
                   </div>
                   <div className="space-y-0.5">
                     {dayRows.slice(0, mode === "month" ? 3 : 12).map((row) => (
                       <Link
-                        key={row.id}
-                        href={`/app/projects/${row.projectId}?tab=tasks&task=${row.id}`}
-                        title={`${row.title} · ${row.projectTitle} · ${TASK_STATUS_META[row.status].label}`}
+                        key={`${row.kind}-${row.id}`}
+                        href={rowHref(row)}
+                        title={`${row.title} · ${row.projectTitle} · ${statusLabel(row)}`}
                         className={cn(
                           "block truncate rounded-[2px] border-l-2 px-1 py-0.5 text-[10px] leading-4 hover:brightness-95",
                           rowTone(row)
                         )}
                       >
                         <span className="mr-1 inline-block size-1.5 rounded-full align-middle" style={{ backgroundColor: row.projectAccent }} aria-hidden />
+                        {row.kind !== "task" && <span className="mr-1 font-semibold uppercase">{row.kind}</span>}
                         {row.title}
                       </Link>
                     ))}
@@ -247,9 +297,10 @@ export function GlobalCalendarView({ data, currentUserId }: { data: GlobalCalend
         <span className="flex items-center gap-1"><span className="size-2 rounded-[2px] bg-primary/60" /> active</span>
         <span className="flex items-center gap-1"><span className="size-2 rounded-[2px] bg-amber-500/60" /> overdue</span>
         <span className="flex items-center gap-1"><span className="size-2 rounded-[2px] bg-violet-500/60" /> in review</span>
-        <span className="flex items-center gap-1"><span className="size-2 rounded-[2px] bg-emerald-500/60" /> approved</span>
-        <span className="flex items-center gap-1"><span className="size-2 rounded-[2px] bg-red-500/60" /> blocked</span>
-        <span>· squares show each project’s accent colour</span>
+        <span className="flex items-center gap-1"><span className="size-2 rounded-[2px] bg-emerald-500/60" /> approved / done</span>
+        <span className="flex items-center gap-1"><span className="size-2 rounded-[2px] bg-sky-500/60" /> phase or batch</span>
+        <span className="flex items-center gap-1"><span className="size-2 rounded-[2px] bg-slate-500/60" /> personal to-do</span>
+        <span>· squares show each project’s accent colour · the h badge is estimated effort due that day</span>
       </div>
     </div>
   );

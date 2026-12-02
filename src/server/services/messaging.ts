@@ -5,6 +5,7 @@ import { notify } from "@/lib/notify";
 import { nowIso } from "@/lib/utils";
 import type { Message, ProjectMember, User } from "@/lib/types";
 import { requireProjectAccess } from "@/server/access";
+import { getEntitlements, requireFeature } from "@/server/entitlements";
 
 export interface MessageView extends Message {
   authorName: string;
@@ -55,6 +56,9 @@ export async function postMessage(
   input: { body: string; replyToId?: string }
 ): Promise<Message> {
   const { project } = await requireProjectAccess(projectId, user, "chat.post");
+  const owner = await getStore().collection<User>("users").get(project.ownerId);
+  if (!owner) throw new AppError("Project owner account not found.", { status: 409 });
+  requireFeature(await getEntitlements(owner), "messaging");
   const body = input.body.trim();
   if (!body) throw new AppError("Write a message first.", { status: 422 });
   if (body.length > 5000) throw new AppError("Messages are limited to 5000 characters.", { status: 422 });

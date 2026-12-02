@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { Search } from "lucide-react";
-import { requireAdmin } from "@/lib/auth/session";
+import { requireAdminPage } from "@/server/admin-access";
 import { listAuditLogs } from "@/server/services/admin";
 import { PageHeader } from "@/components/ui/empty-state";
 import { Button } from "@/components/ui/button";
@@ -16,7 +16,7 @@ export default async function AdminAuditPage({
 }: {
   searchParams: Promise<{ q?: string }>;
 }) {
-  await requireAdmin();
+  await requireAdminPage("audit");
   const { q } = await searchParams;
   const rows = await listAuditLogs({ q });
 

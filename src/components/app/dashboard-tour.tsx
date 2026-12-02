@@ -161,10 +161,10 @@ const TOURS: Record<TourKey, { title: string; description: string; steps: TourSt
         cta: "Open projects",
       },
       {
-        title: "Follow progress on your dashboard",
-        body: "Your dashboard summarises active projects, upcoming due dates, and recent activity.",
+        title: "Follow progress in your console",
+        body: "Your console summarises active projects, upcoming due dates, and recent activity.",
         href: "/app",
-        cta: "Back to dashboard",
+        cta: "Back to console",
       },
     ],
   },

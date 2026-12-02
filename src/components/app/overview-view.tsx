@@ -4,7 +4,8 @@ import type { ProjectBundle } from "@/server/services/projects";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Progress } from "@/components/ui/controls";
 import { PriorityBadge, RoleBadge } from "@/components/app/status-badges";
-import { UserAvatar } from "@/components/ui/avatar";
+import { PresenceAvatar } from "@/components/app/presence-avatar";
+import { ProjectTimeline } from "@/components/app/countdown";
 import { formatDate, formatMoney, isOverdue, relativeDayLabel } from "@/lib/utils";
 
 function ListBlock({ title, items, empty }: { title: string; items: string[]; empty: string }) {
@@ -41,6 +42,11 @@ export function OverviewView({ bundle }: { bundle: ProjectBundle }) {
   return (
     <div className="grid gap-5 lg:grid-cols-[minmax(0,1.7fr)_minmax(0,1fr)]">
       <div className="space-y-5">
+        <ProjectTimeline
+          startDate={project.startDate}
+          endDate={project.endDate}
+          nextDue={nextDue ? { title: nextDue.title, dueDate: nextDue.dueDate } : null}
+        />
         <Card>
           <CardHeader>
             <CardTitle>About this project</CardTitle>
@@ -172,7 +178,7 @@ export function OverviewView({ bundle }: { bundle: ProjectBundle }) {
               <ul className="space-y-2">
                 {activeMembers.slice(0, 6).map((member) => (
                   <li key={member.id} className="flex items-center gap-2.5">
-                    <UserAvatar name={member.user?.name ?? "Member"} src={member.user?.avatarUrl} size={26} />
+                    <PresenceAvatar userId={member.userId} name={member.user?.name ?? "Member"} src={member.user?.avatarUrl} size={26} />
                     <div className="min-w-0 flex-1">
                       <p className="truncate text-[12px] font-medium">{member.user?.name ?? "Member"}</p>
                       <p className="truncate text-[10px] text-muted-foreground">{member.user?.email}</p>

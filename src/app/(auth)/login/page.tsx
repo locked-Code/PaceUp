@@ -7,7 +7,7 @@ import { safeNextPath } from "@/lib/utils";
 
 export const metadata: Metadata = {
   title: "Sign in",
-  description: "Sign in to your PaceUp workspace.",
+  description: "Sign in to your PaceUp workspace to manage projects, tasks, approvals and team chat.",
 };
 
 export default async function LoginPage({
@@ -18,7 +18,7 @@ export default async function LoginPage({
   const params = await searchParams;
   const user = await getCurrentUser();
   if (user) {
-    redirect(!user.phoneVerified ? "/verify-phone" : !user.onboardingComplete ? "/onboarding" : "/app");
+    redirect(!user.onboardingComplete ? "/onboarding" : "/app");
   }
   const providers = oauthProvidersVisible();
   return (

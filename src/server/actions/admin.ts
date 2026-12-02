@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { getStore } from "@/lib/db";
 import { requireAdmin } from "@/lib/auth/session";
+import { requireAdminPageAction } from "@/server/admin-access";
 import { fail, ok, type ActionResult } from "@/lib/errors";
 import { logAudit } from "@/server/access";
 import { notify } from "@/lib/notify";
@@ -11,6 +12,7 @@ import { pricePackage } from "@/lib/pricing";
 import type { Plan, PlatformSettings, StoragePackage, User } from "@/lib/types";
 import { nowIso } from "@/lib/utils";
 import { parse, runAction } from "@/server/action-utils";
+import { createTesterInvites, revokeTesterInvite } from "@/server/services/testers";
 
 const reasonSchema = z.string().trim().min(5, "Give a short reason (at least 5 characters).").max(500);
 
@@ -19,7 +21,7 @@ export async function suspendUserAction(input: {
   reason: string;
 }): Promise<ActionResult<undefined>> {
   return runAction(async () => {
-    const admin = await requireAdmin();
+    const { user: admin } = await requireAdminPageAction("users", "manage");
     if (input.userId === admin.id) return fail("You cannot suspend your own account.");
     const reason = parse(reasonSchema, input.reason);
     const db = getStore();
@@ -51,7 +53,7 @@ export async function suspendUserAction(input: {
 
 export async function restoreUserAction(userId: string): Promise<ActionResult<undefined>> {
   return runAction(async () => {
-    const admin = await requireAdmin();
+    const { user: admin } = await requireAdminPageAction("users", "manage");
     const db = getStore();
     const target = await db.collection<User>("users").get(userId);
     if (!target || target.status !== "suspended") return fail("This member is not suspended.");
@@ -73,8 +75,10 @@ export async function setUserRoleAction(input: {
   role: "user" | "admin";
 }): Promise<ActionResult<undefined>> {
   return runAction(async () => {
-    const admin = await requireAdmin();
+    const { user: admin } = await requireAdminPageAction("users", "manage");
     if (input.userId === admin.id) return fail("You cannot change your own role.");
+    // Assistant admins may not create or demote super admins — that stays with the super admin.
+    if (admin.role !== "admin") return fail("Only the super admin can change super admin roles.");
     const role = parse(z.enum(["user", "admin"]), input.role);
     const db = getStore();
     const target = await db.collection<User>("users").get(input.userId);
@@ -111,7 +115,7 @@ const planUpdateSchema = z.object({
 
 export async function updatePlanAction(planId: string, input: unknown): Promise<ActionResult<undefined>> {
   return runAction(async () => {
-    const admin = await requireAdmin();
+    const { user: admin } = await requireAdminPageAction("pricing", "manage");
     const data = parse(planUpdateSchema, input);
     const db = getStore();
     const plan = await db.collection<Plan>("plan_definitions").get(planId);
@@ -120,7 +124,7 @@ export async function updatePlanAction(planId: string, input: unknown): Promise<
       priceMonthlyCents: data.priceMonthlyCents,
       priceAnnualCents: data.priceAnnualCents,
       active: data.active,
-      limits: data.limits,
+      limits: { ...plan.limits, ...data.limits },
       updatedAt: nowIso(),
     });
     await logAudit({
@@ -144,7 +148,7 @@ const packageUpdateSchema = z.object({
 
 export async function updateStoragePackageAction(packageId: string, input: unknown): Promise<ActionResult<undefined>> {
   return runAction(async () => {
-    const admin = await requireAdmin();
+    const { user: admin } = await requireAdminPageAction("pricing", "manage");
     const data = parse(packageUpdateSchema, input);
     const db = getStore();
     const pkg = await db.collection<StoragePackage>("storage_packages").get(packageId);
@@ -170,7 +174,7 @@ export async function updateStoragePackageAction(packageId: string, input: unkno
 
 export async function applyRecommendedPackagePriceAction(packageId: string): Promise<ActionResult<{ monthlyPriceCents: number }>> {
   return runAction(async () => {
-    const admin = await requireAdmin();
+    const { user: admin } = await requireAdminPageAction("pricing", "manage");
     const db = getStore();
     const [pkg, settings] = await Promise.all([
       db.collection<StoragePackage>("storage_packages").get(packageId),
@@ -232,12 +236,22 @@ const platformSettingsSchema = z.object({
   aiEnabled: z.boolean(),
   maintenanceMode: z.boolean(),
   announcement: z.string().trim().max(500).nullable().optional(),
+  sponsorEnabled: z.boolean().default(true),
+  sponsorLabel: z.string().trim().max(40).default("Sponsored"),
+  sponsorTitle: z.string().trim().max(120).default(""),
+  sponsorBody: z.string().trim().max(500).default(""),
+  sponsorHref: z.string().trim().max(500).default(""),
+  sponsorImageUrl: z.string().trim().max(500).nullable().optional(),
+  trackingAllowlist: z
+    .array(z.string().trim().regex(/^[a-z0-9.-]+\.[a-z]{2,}$/i, "Use a bare hostname like analytics.example.com"))
+    .max(50)
+    .default([]),
   costAssumptions: costAssumptionsSchema,
 });
 
 export async function updatePlatformSettingsAction(input: unknown): Promise<ActionResult<undefined>> {
   return runAction(async () => {
-    const admin = await requireAdmin();
+    const { user: admin } = await requireAdminPageAction("settings", "manage");
     const data = parse(platformSettingsSchema, input);
     const db = getStore();
     await db.collection<PlatformSettings>("platform_settings").update("platform", {
@@ -249,5 +263,38 @@ export async function updatePlatformSettingsAction(input: unknown): Promise<Acti
     await logAudit({ actor: admin, action: "admin.platform_settings.update", targetType: "platform_settings", targetId: "platform" });
     revalidatePath("/app", "layout");
     return ok(undefined, "Platform settings saved.");
+  });
+}
+
+const testerCodeSchema = z.object({
+  count: z.number().int().min(1).max(3).default(3),
+  emailHint: z.string().trim().max(120).optional().nullable(),
+});
+
+export async function generateTesterCodesAction(
+  input: unknown
+): Promise<ActionResult<{ codes: { id: string; code: string; emailHint: string | null }[] }>> {
+  return runAction(async () => {
+    const admin = await requireAdmin();
+    const data = parse(testerCodeSchema, input);
+    const codes = await createTesterInvites(admin, { count: data.count, emailHint: data.emailHint ?? null });
+    await logAudit({
+      actor: admin,
+      action: "admin.tester_codes.create",
+      targetType: "tester_invite",
+      meta: { count: codes.length },
+    });
+    revalidatePath("/app/admin/assistants");
+    return ok({ codes }, `${codes.length} tester code${codes.length === 1 ? "" : "s"} created. Copy now — codes are shown once.`);
+  });
+}
+
+export async function revokeTesterCodeAction(inviteId: string): Promise<ActionResult<undefined>> {
+  return runAction(async () => {
+    const admin = await requireAdmin();
+    await revokeTesterInvite(inviteId);
+    await logAudit({ actor: admin, action: "admin.tester_codes.revoke", targetType: "tester_invite", targetId: inviteId });
+    revalidatePath("/app/admin/assistants");
+    return ok(undefined, "Tester code revoked.");
   });
 }

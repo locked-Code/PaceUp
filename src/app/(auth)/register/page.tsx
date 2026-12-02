@@ -12,7 +12,7 @@ export const metadata: Metadata = {
 export default async function RegisterPage() {
   const user = await getCurrentUser();
   if (user) {
-    redirect(!user.phoneVerified ? "/verify-phone" : !user.onboardingComplete ? "/onboarding" : "/app");
+    redirect(!user.onboardingComplete ? "/onboarding" : "/app");
   }
   return <RegisterForm providers={oauthProvidersVisible()} />;
 }
