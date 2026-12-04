@@ -8,10 +8,11 @@ import { logAppEvent } from "@/server/services/app-log";
 import type { Resource } from "@/lib/types";
 
 export async function GET(
-  _request: Request,
+  request: Request,
   { params }: { params: Promise<{ id: string }> }
 ) {
   const { id } = await params;
+  const inline = new URL(request.url).searchParams.get("inline") === "1";
   const user = await getCurrentUser();
   if (!user) {
     return NextResponse.json({ error: "Sign in to download files." }, { status: 401 });
@@ -26,6 +27,11 @@ export async function GET(
     const project = await getProject(resource.projectId);
     const membership = await getMembership(resource.projectId, user.id);
     if (!project || !membership || membership.status !== "active") {
+      return NextResponse.json({ error: "You do not have access to this file." }, { status: 403 });
+    }
+  } else if (resource.threadId) {
+    const thread = await getStore().collection<{ participantIds: string[] }>("direct_threads").get(resource.threadId);
+    if (!thread || !thread.participantIds.includes(user.id)) {
       return NextResponse.json({ error: "You do not have access to this file." }, { status: 403 });
     }
   } else if (resource.ownerId !== user.id) {
@@ -50,7 +56,7 @@ export async function GET(
       return new NextResponse(new Uint8Array(buffer), {
         headers: {
           "Content-Type": resource.mimeType ?? "application/octet-stream",
-          "Content-Disposition": `attachment; filename="${(resource.fileName ?? "file").replace(/[^\w.\- ]/g, "_")}"`,
+          "Content-Disposition": `${inline ? "inline" : "attachment"}; filename="${(resource.fileName ?? "file").replace(/[^\w.\- ]/g, "_")}"`,
           "Cache-Control": "private, max-age=0, no-store",
         },
       });

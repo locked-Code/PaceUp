@@ -173,6 +173,7 @@ export async function createTask(
 
   const conflicts = await conflictsFor(projectId, task);
   for (const assignee of input.assigneeIds) {
+    if (assignee === user.id) continue;
     await notify({
       userId: assignee,
       type: "task_assigned",

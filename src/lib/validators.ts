@@ -63,6 +63,17 @@ const optionalUrl = z
   .transform((v) => (v ? v : undefined))
   .refine((v) => !v || /^https?:\/\//i.test(v), "Must start with http:// or https://");
 
+const avatarUrl = z
+  .string()
+  .trim()
+  .max(500)
+  .optional()
+  .transform((v) => (v ? v : undefined))
+  .refine(
+    (v) => !v || /^(https?:\/\/|\/api\/profile\/avatar\/)/i.test(v),
+    "Upload a photo or use a full https:// image URL"
+  );
+
 export const registerSchema = z
   .object({
     name: z.string().trim().min(2, "Enter your full name").max(80),
@@ -104,6 +115,15 @@ export const changePasswordSchema = z
   .object({ current: z.string().min(1), password: passwordSchema, confirm: z.string() })
   .refine((v) => v.password === v.confirm, { message: "Passwords do not match", path: ["confirm"] });
 
+export const memberLocationSchema = z.object({
+  latitude: z.number().min(-90).max(90),
+  longitude: z.number().min(-180).max(180),
+  accuracy: z.number().min(0).max(100_000).nullable().optional(),
+  timeZone: z.string().trim().max(64).nullable().optional(),
+  region: z.string().trim().max(80).nullable().optional(),
+  city: z.string().trim().max(80).nullable().optional(),
+});
+
 export const profileSchema = z.object({
   name: z.string().trim().min(2).max(80),
   phone: z
@@ -115,12 +135,14 @@ export const profileSchema = z.object({
     .refine((v) => !v || isValidPhoneNumber(v), "Enter a valid international phone number"),
   country: z.string().trim().length(2).optional().or(z.literal("")),
   timezone: z.string().trim().min(2).max(64),
+  /** Only sent when the member explicitly shared a device fix. */
+  location: memberLocationSchema.optional(),
   profession: z.string().trim().max(80).optional(),
   skills: z.array(z.string().trim().min(1).max(40)).max(30).default([]),
   experience: z.string().trim().max(2000).optional(),
   bio: z.string().trim().max(2000).optional(),
   website: optionalUrl,
-  avatarUrl: optionalUrl,
+  avatarUrl,
   socials: z
     .object({
       linkedin: optionalUrl,
@@ -331,8 +353,11 @@ const canvasNodeSchema = z.object({
   width: z.number().min(40).max(1200),
   height: z.number().min(30).max(800),
   label: z.string().max(200),
-  shape: z.enum(["box", "circle", "diamond", "note"]),
+  shape: z.enum(["box", "circle", "diamond", "note", "actor", "usecase", "class", "component", "database", "text"]),
   color: z.string().regex(/^#[0-9a-fA-F]{6}$/),
+  detail: z.string().max(600).optional(),
+  align: z.enum(["left", "center"]).optional(),
+  layer: z.number().int().min(0).max(2).optional(),
 });
 
 const canvasEdgeSchema = z.object({
@@ -341,6 +366,8 @@ const canvasEdgeSchema = z.object({
   to: z.string().min(1).max(64),
   label: z.string().max(120).optional(),
   dashed: z.boolean().optional(),
+  kind: z.enum(["association", "inheritance", "dependency", "aggregation"]).optional(),
+  curved: z.boolean().optional(),
 });
 
 export const canvasSaveSchema = z.object({
@@ -429,8 +456,9 @@ export const commentSchema = z.object({
 });
 
 export const messageSchema = z.object({
-  body: z.string().trim().min(1, "Write a message").max(5000),
+  body: z.string().trim().max(5000),
   replyToId: z.string().optional(),
+  attachmentIds: z.array(z.string().min(1).max(64)).max(6).optional(),
 });
 
 export const pollInputSchema = z
@@ -539,6 +567,7 @@ export const onboardingSchema = z.object({
   timezone: z.string().trim().min(2).max(64),
   skills: z.array(z.string().trim().min(1).max(40)).max(30).default([]),
   bio: z.string().trim().max(1000).optional(),
+  location: memberLocationSchema.optional(),
 });
 
 export const PASSCODE_SCOPES = ["app", "billing", "billingActions", "tasks", "projects"] as const;
@@ -603,7 +632,7 @@ export const couponSchema = z.object({
   description: z.string().trim().max(200).optional(),
   percentOff: z.number().min(0).max(100).default(0),
   amountOffCents: z.number().int().min(0).max(1_000_000).optional().nullable(),
-  planSlugs: z.array(z.string()).min(1).default(["pro", "premium", "max", "crown"]),
+  planSlugs: z.array(z.string()).min(1).default(["pro", "premium", "max", "crown", "institution", "supervision"]),
   maxRedemptions: z.number().int().min(1).max(1_000_000).default(100),
   expiresAt: z.string().optional().or(z.literal("")),
   active: z.boolean().default(true),
@@ -647,6 +676,14 @@ export const checkoutSchema = z.object({
   interval: z.enum(["monthly", "annual"]),
   method: z.enum(["card", "mobile_money", "bank_transfer", "ussd"]).default("card"),
   couponCode: z.string().trim().max(32).optional().or(z.literal("")),
+});
+
+export const notebookSaveSchema = z.object({
+  id: z.string().trim().max(64).optional(),
+  title: z.string().trim().min(1, "Give the note a title").max(160),
+  scopeType: z.enum(["project", "phase", "batch", "task"]).default("project"),
+  scopeId: z.string().trim().max(64).optional(),
+  contentHtml: z.string().max(200_000),
 });
 
 export const refundRequestSchema = z.object({

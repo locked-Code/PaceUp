@@ -1,11 +1,12 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { notFound } from "next/navigation";
+import { WalletCards } from "lucide-react";
+import { notFound, redirect } from "next/navigation";
 import { requireUser } from "@/lib/auth/session";
 import { getProjectBundle } from "@/server/services/projects";
 import { getEntitlements } from "@/server/entitlements";
 import { getCalendarData, buildGanttRows } from "@/server/services/calendar";
-import { listMessages } from "@/server/services/messaging";
+import { getProjectUnreadCount } from "@/server/services/messaging";
 import { listProjectResources } from "@/server/services/storage";
 import { listPolls } from "@/server/services/polls";
 import { listDiscussions } from "@/server/services/discussions";
@@ -18,11 +19,15 @@ import { ProjectHeader } from "@/components/app/project-header";
 import { PlanView } from "@/components/app/plan-view";
 import { TasksView } from "@/components/app/tasks-view";
 import { CalendarView } from "@/components/app/calendar-view";
-import { ChatView } from "@/components/app/chat-view";
 import { DiscussionView } from "@/components/app/discussion-view";
 import { TeamsView } from "@/components/app/teams-view";
 import { AnalyticsView } from "@/components/app/analytics-view";
 import { CanvasView } from "@/components/app/canvas-view";
+import { NotebookView } from "@/components/app/notebook-view";
+import { ProposalView } from "@/components/app/proposal-view";
+import { BudgetView } from "@/components/app/budget-view";
+import { getProjectBudget } from "@/server/services/ledger";
+import { listNotebooks } from "@/server/services/notebooks";
 import { MessageDock } from "@/components/app/message-dock";
 import { MembersView } from "@/components/app/members-view";
 import { ResourcesView } from "@/components/app/resources-view";
@@ -48,6 +53,9 @@ const TABS = [
   { key: "teams", label: "Teams" },
   { key: "insights", label: "Insights" },
   { key: "canvas", label: "Canvas" },
+  { key: "notebook", label: "Notebook" },
+  { key: "proposal", label: "AI proposals" },
+  { key: "budget", label: "Budget & rating" },
   { key: "members", label: "Members" },
   { key: "resources", label: "Files" },
   { key: "polls", label: "Polls" },
@@ -116,6 +124,7 @@ export default async function ProjectWorkspacePage({
   const { project } = bundle;
   const ctx = await getEntitlements(user);
   const tab = TABS.some((t) => t.key === sp.tab) ? sp.tab! : "overview";
+  if (tab === "chat") redirect(`/app/projects/${project.id}/chat`);
   const role = bundle.membership.role;
 
   const isOwner = project.ownerId === user.id;
@@ -124,6 +133,7 @@ export default async function ProjectWorkspacePage({
   const canActivate = bundle.capabilities.includes("project.activate");
   const canDelete = bundle.capabilities.includes("project.delete");
   const canStatus = bundle.capabilities.includes("project.edit");
+  const chatUnread = await getProjectUnreadCount(project.id, user, bundle.membership);
 
   let body: React.ReactNode;
   if (tab === "plan") {
@@ -149,8 +159,8 @@ export default async function ProjectWorkspacePage({
       />
     );
   } else if (tab === "chat") {
-    const messages = await listMessages(project.id, user);
-    body = <ChatView projectId={project.id} messages={messages} currentUserId={user.id} canPost={bundle.capabilities.includes("chat.post")} />;
+    // Handled by the full-screen chat route above.
+    body = null;
   } else if (tab === "discussion") {
     const discussions = await listDiscussions(project.id, user);
     body = (
@@ -178,8 +188,52 @@ export default async function ProjectWorkspacePage({
       />
     );
   } else if (tab === "canvas") {
-    const canvas = await getCanvas(project.id, user);
-    body = <CanvasView projectId={project.id} initial={canvas} />;
+    if (!ctx.plan.entitlements.canvas) {
+      body = (
+        <Card>
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2">
+              <WalletCards className="size-4" /> Canvas is a paid feature
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-3">
+            <p className="text-[13px] text-muted-foreground">
+              Planning diagrams, AI-assisted generation, PNG/PDF export and version history are included in plans with
+              Canvas. Upgrade to draw, generate and share diagrams for this project.
+            </p>
+            <Button asChild>
+              <Link href="/app/billing">See plans</Link>
+            </Button>
+          </CardContent>
+        </Card>
+      );
+    } else {
+      const canvas = await getCanvas(project.id, user);
+      body = <CanvasView projectId={project.id} initial={canvas} />;
+    }
+  } else if (tab === "notebook") {
+    const notes = await listNotebooks(project.id, user);
+    body = (
+      <NotebookView
+        projectId={project.id}
+        projectTitle={project.title}
+        notebooks={notes}
+        phases={bundle.phases.map((phase) => ({ id: phase.id, title: phase.title }))}
+        batches={bundle.batches.map((batch) => ({ id: batch.id, title: batch.title }))}
+        tasks={bundle.tasks.map((task) => ({ id: task.id, title: task.title }))}
+        canEdit={bundle.capabilities.includes("notebook.edit") && ctx.plan.entitlements.notebook}
+        locked={!ctx.plan.entitlements.notebook && bundle.capabilities.includes("notebook.edit")}
+      />
+    );
+  } else if (tab === "proposal") {
+    body = (
+      <ProposalView
+        projectId={project.id}
+        phases={bundle.phases.map((phase) => ({ id: phase.id, title: phase.title }))}
+        batches={bundle.batches.map((batch) => ({ id: batch.id, title: batch.title, phaseId: batch.phaseId }))}
+        canApply={bundle.capabilities.includes("task.create")}
+      />
+    );
   } else if (tab === "insights") {
     const analytics = await getProjectAnalytics(project.id, user);
     body = (
@@ -193,7 +247,15 @@ export default async function ProjectWorkspacePage({
     body = <MembersView bundle={bundle} currentUserId={user.id} />;
   } else if (tab === "resources") {
     const resources = await listProjectResources(project.id);
-    body = <ResourcesView project={project} resources={resources} canUpload={bundle.capabilities.includes("resource.upload")} />;
+    body = (
+      <ResourcesView
+        project={project}
+        resources={resources}
+        canUpload={bundle.capabilities.includes("resource.upload")}
+        phases={bundle.phases.map((phase) => ({ id: phase.id, title: phase.title }))}
+        batches={bundle.batches.map((batch) => ({ id: batch.id, title: batch.title, phaseId: batch.phaseId }))}
+      />
+    );
   } else if (tab === "polls") {
     const polls = await listPolls(project.id, user);
     body = (
@@ -207,6 +269,9 @@ export default async function ProjectWorkspacePage({
     );
   } else if (tab === "activity") {
     body = <ActivityView events={bundle.activity} projectId={project.id} />;
+  } else if (tab === "budget") {
+    const budget = await getProjectBudget(user, project.id);
+    body = <BudgetView projectId={project.id} budget={budget} />;
   } else if (tab === "settings") {
     body = <ProjectSettingsView bundle={bundle} canEdit={canEditSettings} />;
   } else {
@@ -230,7 +295,7 @@ export default async function ProjectWorkspacePage({
         {TABS.map((item) => (
           <Link
             key={item.key}
-            href={`/app/projects/${project.id}?tab=${item.key}`}
+            href={item.key === "chat" ? `/app/projects/${project.id}/chat` : `/app/projects/${project.id}?tab=${item.key}`}
             className={cn(
               "whitespace-nowrap border-b-2 px-3 py-2 text-[12.5px] font-medium transition-colors",
               tab === item.key
@@ -241,6 +306,11 @@ export default async function ProjectWorkspacePage({
           >
             {item.label}
             {item.key === "tasks" && <span className="ml-1 text-[10px] text-muted-foreground">{bundle.tasks.length}</span>}
+            {item.key === "chat" && chatUnread > 0 && (
+              <span className="ml-1.5 rounded-full bg-primary px-1.5 text-[10px] font-semibold leading-4 text-primary-foreground">
+                {chatUnread > 99 ? "99+" : chatUnread}
+              </span>
+            )}
           </Link>
         ))}
       </nav>

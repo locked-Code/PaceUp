@@ -1,15 +1,17 @@
 "use client";
 
-import { useMemo, useState, useTransition } from "react";
+import { useEffect, useState, useTransition } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
-import { ArrowLeft, ArrowRight, Check, Plus, Sparkles, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, Check, LocateFixed, Plus, Sparkles, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input, Textarea } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Progress } from "@/components/ui/controls";
 import { COUNTRY_CODES, countryName } from "@/lib/countries";
+import { countryForTimeZone } from "@/lib/timezone-country";
+import { captureDeviceFix, type DeviceFix } from "@/lib/map/device-location";
 import { completeOnboardingAction } from "@/server/actions/auth";
 
 const SUGGESTED_SKILLS = [
@@ -25,42 +27,21 @@ const SUGGESTED_SKILLS = [
   "QA & testing",
 ];
 
-const FALLBACK_ZONES = [
-  "UTC",
-  "Africa/Douala",
-  "Africa/Lagos",
-  "Africa/Accra",
-  "Africa/Nairobi",
-  "Africa/Johannesburg",
-  "Europe/London",
-  "Europe/Paris",
-  "Europe/Berlin",
-  "America/New_York",
-  "America/Chicago",
-  "America/Los_Angeles",
-  "America/Sao_Paulo",
-  "Asia/Dubai",
-  "Asia/Kolkata",
-  "Asia/Singapore",
-  "Asia/Tokyo",
-  "Australia/Sydney",
-];
-
-function timezoneOptions(): string[] {
+function deviceTimeZone(): string | null {
   try {
-    const supported = (Intl as unknown as { supportedValuesOf?: (key: string) => string[] }).supportedValuesOf;
-    const list = supported?.("timeZone");
-    if (list && list.length > 20) return list;
+    const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    return zone || null;
   } catch {
-    /* fall through */
+    return null;
   }
-  return FALLBACK_ZONES;
 }
 
 export function OnboardingForm({
   defaults,
+  detectedCountry = "",
 }: {
   defaults: { name: string; profession: string; country: string; timezone: string; skills: string[]; bio: string };
+  detectedCountry?: string;
 }) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
@@ -73,12 +54,25 @@ export function OnboardingForm({
   const [skillDraft, setSkillDraft] = useState("");
   const [bio, setBio] = useState(defaults.bio);
   const [error, setError] = useState<string | null>(null);
+  const [fix, setFix] = useState<DeviceFix | null>(null);
+  const [locating, setLocating] = useState(false);
+  const [denied, setDenied] = useState(false);
+  const [openDocs, setOpenDocs] = useState(true);
 
-  const countries = useMemo(
-    () => [...COUNTRY_CODES].map((code) => ({ code, name: countryName(code) })).sort((a, b) => a.name.localeCompare(b.name)),
-    []
-  );
-  const zones = useMemo(timezoneOptions, []);
+  // Detection runs after mount so the server-rendered markup and the first
+  // client render match; values only change once React has hydrated.
+  useEffect(() => {
+    const zone = deviceTimeZone();
+    if (zone && (!defaults.timezone || defaults.timezone === "UTC")) setTimezone(zone);
+
+    if (!defaults.country) {
+      const guess = detectedCountry || countryForTimeZone(zone) || "";
+      if (guess && COUNTRY_CODES.includes(guess)) setCountry(guess);
+    }
+    // Detection is a one-time mount concern; later edits must not be overridden.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   const steps = ["About you", "Location", "Experience"];
 
   function addSkill(raw: string) {
@@ -88,14 +82,32 @@ export function OnboardingForm({
     setSkillDraft("");
   }
 
+  async function enableLocation() {
+    setError(null);
+    setLocating(true);
+    const next = await captureDeviceFix();
+    setLocating(false);
+    if (!next) {
+      setDenied(true);
+      toast.error("Location not turned on", {
+        description: "Location is required to finish setup. Allow it in your browser, then try again.",
+      });
+      return;
+    }
+    setDenied(false);
+    setFix(next);
+    if (next.timeZone) setTimezone(next.timeZone);
+    if (next.country && COUNTRY_CODES.includes(next.country)) setCountry(next.country);
+  }
+
   function next() {
     setError(null);
     if (step === 0 && name.trim().length < 2) {
       setError("Enter your full name to continue.");
       return;
     }
-    if (step === 1 && !timezone.trim()) {
-      setError("Choose your time zone.");
+    if (step === 1 && !fix) {
+      setError("Turn on your location to continue.");
       return;
     }
     setStep((s) => Math.min(2, s + 1));
@@ -111,13 +123,23 @@ export function OnboardingForm({
         timezone,
         skills,
         bio,
+        location: fix
+          ? {
+              latitude: fix.latitude,
+              longitude: fix.longitude,
+              accuracy: fix.accuracy,
+              timeZone: fix.timeZone,
+              region: fix.region,
+              city: fix.city,
+            }
+          : undefined,
       });
       if (!res.ok) {
         setError(res.error);
         return;
       }
       toast.success("You're all set", { description: "Your guided tour starts on the dashboard." });
-      router.push("/app");
+      router.push(openDocs ? "/docs/getting-started" : "/app");
       router.refresh();
     });
   }
@@ -158,40 +180,62 @@ export function OnboardingForm({
 
       {step === 1 && (
         <div className="space-y-4">
-          <div className="space-y-1.5">
-            <Label htmlFor="country">Country</Label>
-            <select
-              id="country"
-              value={country}
-              onChange={(e) => setCountry(e.target.value)}
-              className="flex h-9 w-full rounded-[4px] border border-input bg-card px-3 text-[13px] shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-            >
-              <option value="">Prefer not to say</option>
-              {countries.map((c) => (
-                <option key={c.code} value={c.code}>
-                  {c.name}
-                </option>
-              ))}
-            </select>
+          <div className="rounded-lg border border-border bg-card p-4">
+            <div className="flex items-start gap-2.5">
+              <span className="mt-0.5 grid size-8 shrink-0 place-items-center rounded-full bg-primary/10 text-primary">
+                <LocateFixed className="size-4" />
+              </span>
+              <div className="space-y-1">
+                <p className="text-[13px] font-medium">Turn on your location</p>
+                <p className="text-[12px] leading-relaxed text-muted-foreground">
+                  We read your device position once to set your country, region and time zone, and place you in the
+                  right region on the member map — regional counts only, never an exact pin for other members.
+                  Nothing is tracked while you browse.
+                </p>
+              </div>
+            </div>
+
+            {fix ? (
+              <div className="mt-3 space-y-1.5 rounded-[6px] border border-emerald-500/40 bg-emerald-500/5 p-3">
+                <p className="flex items-center gap-1.5 text-[12px] font-medium text-emerald-700 dark:text-emerald-400">
+                  <Check className="size-3.5" /> Location enabled
+                </p>
+                <p className="text-[12px] text-foreground">
+                  {[fix.city, fix.region, fix.country && COUNTRY_CODES.includes(fix.country) ? countryName(fix.country) : null]
+                    .filter(Boolean)
+                    .join(", ") || "Position captured"}
+                </p>
+                <p className="text-[11px] text-muted-foreground">
+                  {fix.timeZone ?? timezone}
+                  {fix.accuracy ? ` · ±${Math.round(fix.accuracy)} m` : ""}
+                </p>
+                <div className="pt-1">
+                  <Button type="button" size="sm" variant="outline" onClick={enableLocation} disabled={locating}>
+                    {locating ? "Checking…" : "Update location"}
+                  </Button>
+                </div>
+              </div>
+            ) : (
+              <div className="mt-3 space-y-2">
+                <Button type="button" onClick={enableLocation} loading={locating}>
+                  {!locating && <LocateFixed />} Turn on location
+                </Button>
+                {denied && (
+                  <p className="text-[11px] leading-relaxed text-muted-foreground">
+                    Not shared. Location is required to finish setup — check that your browser allows location for
+                    this site, then try again.
+                  </p>
+                )}
+              </div>
+            )}
           </div>
-          <div className="space-y-1.5">
-            <Label htmlFor="timezone">Time zone</Label>
-            <select
-              id="timezone"
-              value={timezone}
-              onChange={(e) => setTimezone(e.target.value)}
-              className="flex h-9 w-full rounded-[4px] border border-input bg-card px-3 text-[13px] shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-            >
-              {zones.map((zone) => (
-                <option key={zone} value={zone}>
-                  {zone}
-                </option>
-              ))}
-            </select>
-            <p className="text-[11px] text-muted-foreground">
-              Project schedules validate dates against the project's time zone, so this keeps deadlines consistent.
-            </p>
-          </div>
+
+          <p className="text-[11px] text-muted-foreground">
+            Time zone: {fix?.timeZone ?? timezone} — read from this device.
+            {fix
+              ? " Country and region come from your location fix."
+              : " Turn on location to continue."}
+          </p>
         </div>
       )}
 
@@ -265,6 +309,26 @@ export function OnboardingForm({
               placeholder="What do you work on? What are you known for?"
             />
           </div>
+          <label className="flex items-start gap-2 rounded-[4px] border border-border bg-muted/20 p-3 text-[12px] text-muted-foreground">
+            <input
+              type="checkbox"
+              checked={openDocs}
+              onChange={(event) => setOpenDocs(event.target.checked)}
+              className="mt-0.5 size-3.5"
+            />
+            <span>
+              Open the{" "}
+              <a
+                href="/docs/getting-started"
+                target="_blank"
+                rel="noreferrer"
+                className="font-medium text-primary underline underline-offset-2"
+              >
+                getting-started guide
+              </a>{" "}
+              when I finish, so I know where everything is.
+            </span>
+          </label>
         </div>
       )}
 
@@ -280,7 +344,7 @@ export function OnboardingForm({
           <ArrowLeft /> {step === 0 ? "Skip for now" : "Back"}
         </Button>
         {step < 2 ? (
-          <Button type="button" onClick={next}>
+          <Button type="button" onClick={next} disabled={step === 1 && !fix}>
             Continue <ArrowRight />
           </Button>
         ) : (

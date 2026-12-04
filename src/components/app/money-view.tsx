@@ -88,6 +88,130 @@ export function MoneyView({ data }: { data: MoneyDashboard }) {
         <Metric label="MRR / ARR" value={`${money(data.mrrCents)} / ${money(data.arrCents)}`} hint="From active subscriptions" icon={<ArrowUpRight className="size-4" />} tone="positive" />
       </div>
 
+      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        <Metric
+          label="Gross margin"
+          value={data.grossMarginPct != null ? `${data.grossMarginPct}%` : "—"}
+          hint="Profit ÷ net revenue, all time"
+          icon={<Wallet className="size-4" />}
+          tone={data.grossMarginPct != null && data.grossMarginPct < 0 ? "negative" : "positive"}
+        />
+        <Metric
+          label="Active subscribers"
+          value={String(data.activeSubscribers)}
+          hint={`${data.churnedLast30d} canceled in the last 30 days`}
+          icon={<Banknote className="size-4" />}
+        />
+        <Metric
+          label="Churn · 30 days"
+          value={data.churnRatePct != null ? `${data.churnRatePct}%` : "—"}
+          hint="Canceled ÷ (active + canceled)"
+          icon={<ArrowDownRight className="size-4" />}
+          tone={data.churnRatePct != null && data.churnRatePct >= 5 ? "negative" : undefined}
+        />
+        <Metric
+          label="Runway at current burn"
+          value={data.runwayMonths != null ? `${data.runwayMonths} mo` : "No burn"}
+          hint={`${money(data.monthlyBurnCents)}/mo burn · ${money(data.reserveCents)} reserve`}
+          icon={<ShieldCheck className="size-4" />}
+          tone={data.runwayMonths != null && data.runwayMonths < 3 ? "negative" : undefined}
+        />
+      </div>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>Advisory signals</CardTitle>
+          <CardDescription>
+            Computed from recorded payments, refunds, subscriptions and the cost ledger. Advisory only — nothing here
+            changes prices, plans or billing automatically.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-2">
+          {data.advisories.map((advisory) => (
+            <div
+              key={advisory.title}
+              className={
+                advisory.tone === "danger"
+                  ? "rounded-[4px] border border-destructive/30 bg-destructive/5 p-3"
+                  : advisory.tone === "warning"
+                    ? "rounded-[4px] border border-amber-500/30 bg-amber-500/5 p-3"
+                    : "rounded-[4px] border border-border bg-muted/30 p-3"
+              }
+            >
+              <p className="text-[12.5px] font-semibold">{advisory.title}</p>
+              <p className="mt-0.5 text-[11.5px] text-muted-foreground">{advisory.detail}</p>
+            </div>
+          ))}
+        </CardContent>
+      </Card>
+
+      <div className="grid gap-4 lg:grid-cols-2">
+        <Card>
+          <CardHeader>
+            <CardTitle>Forecast · next 3 months</CardTitle>
+            <CardDescription>
+              Straight-line projection from the trailing 3-month average net revenue and costs. A planning aid, not a
+              promise.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="p-0">
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Month</TableHead>
+                  <TableHead>Projected net</TableHead>
+                  <TableHead>Projected costs</TableHead>
+                  <TableHead>Projected profit</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {data.forecast.map((point) => (
+                  <TableRow key={point.month}>
+                    <TableCell className="text-[12px] font-medium">{point.month}</TableCell>
+                    <TableCell className="text-[12px]">{money(point.projectedNetCents)}</TableCell>
+                    <TableCell className="text-[12px] text-muted-foreground">{money(point.projectedCostsCents)}</TableCell>
+                    <TableCell className={`text-[12px] font-medium ${point.projectedProfitCents < 0 ? "text-red-500" : ""}`}>
+                      {money(point.projectedProfitCents)}
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+            <p className="border-t border-border px-3 py-2 text-[11px] text-muted-foreground">
+              Trailing average: {money(data.avgMonthlyNetCents)} net · {money(data.avgMonthlyCostsCents)} costs per month.
+            </p>
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader>
+            <CardTitle>Cost mix</CardTitle>
+            <CardDescription>Where operating spend goes, from the cost ledger only.</CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-2">
+            {data.costMix.length === 0 && <p className="text-[12px] text-muted-foreground">No costs recorded yet.</p>}
+            {data.costMix.map((row) => (
+              <div key={row.category} className="space-y-1">
+                <div className="flex items-center justify-between text-[12px]">
+                  <span className="font-medium capitalize">{row.category}</span>
+                  <span className="tabular-nums text-muted-foreground">
+                    {money(row.amountCents)} · {row.sharePct}%
+                  </span>
+                </div>
+                <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
+                  <div className="h-full rounded-full bg-primary" style={{ width: `${Math.min(100, row.sharePct)}%` }} />
+                </div>
+              </div>
+            ))}
+            {data.feeSharePct != null && (
+              <p className="pt-1 text-[11px] text-muted-foreground">
+                Provider fees are {data.feeSharePct}% of gross collected.
+              </p>
+            )}
+          </CardContent>
+        </Card>
+      </div>
+
       <Card>
         <CardHeader>
           <CardTitle>Money flow · last 6 months</CardTitle>

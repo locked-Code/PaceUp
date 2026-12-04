@@ -34,6 +34,15 @@ export const DEFAULT_COST_ASSUMPTIONS: CostAssumptions = {
 
 export const DEFAULT_TARGET_MARGIN_PCT = 60;
 
+/** Storage must stay in this gross-margin band (price ≈ cost + 45–55% on top of cost). */
+export const STORAGE_MARGIN_MIN_PCT = 45;
+export const STORAGE_MARGIN_MAX_PCT = 55;
+
+export function clampStorageMargin(pct: number): number {
+  if (!Number.isFinite(pct)) return 50;
+  return Math.min(STORAGE_MARGIN_MAX_PCT, Math.max(STORAGE_MARGIN_MIN_PCT, pct));
+}
+
 export function recommendedPriceCents(
   costCents: number,
   marginPct: number,
@@ -107,7 +116,10 @@ export function pricePackage(
   };
 }
 
-export function annualFromMonthly(monthlyCents: number, discountPct = 20): number {
+/** Annual billing charges ten months for twelve. */
+export const ANNUAL_DISCOUNT_PCT = 100 - (10 / 12) * 100;
+
+export function annualFromMonthly(monthlyCents: number, discountPct = ANNUAL_DISCOUNT_PCT): number {
   return Math.round(monthlyCents * 12 * (1 - discountPct / 100));
 }
 

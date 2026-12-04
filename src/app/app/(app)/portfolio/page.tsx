@@ -16,7 +16,7 @@ export default async function PortfolioPage() {
         title="Portfolio"
         description="Your work showcase, assembled automatically from projects you belong to. Share it with a private link you control."
       />
-      <PortfolioView data={data} appUrl={appUrl} />
+      <PortfolioView data={data} appUrl={appUrl} ownerName={user.name} ownerEmail={user.email ?? null} />
     </div>
   );
 }

@@ -17,6 +17,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { AdminAiBriefing } from "@/components/app/admin-ai-briefing";
 
 export const metadata: Metadata = { title: "Dashboard" };
 
@@ -94,7 +95,19 @@ export default async function AdminOverviewPage() {
         />
       </div>
 
-      <div className="grid gap-4 lg:grid-cols-[1.2fr_1fr]">
+      <AdminAiBriefing
+        metrics={{
+          users: data.counts.users,
+          activeUsers: data.counts.activeUsers,
+          projects: data.counts.projects,
+          activeProjects: data.counts.activeProjects,
+          mrrCents: data.revenue.mrrCents,
+          aiCostCents: data.ai.costCentsThisMonth,
+          storageBytes: data.storage.totalBytes,
+        }}
+      />
+
+      <div className="grid gap-4 lg:grid-cols-[1fr_1.2fr]">
         <Card>
           <CardHeader>
             <CardTitle>Members by continent and country</CardTitle>

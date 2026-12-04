@@ -6,6 +6,7 @@ import {
   BadgeCheck,
   Download,
   KeyRound,
+  LocateFixed,
   MonitorSmartphone,
   ShieldAlert,
   Sparkles,
@@ -16,6 +17,7 @@ import { toast } from "sonner";
 import type { PasscodeScope, ProfileVisibility, UserPreferences } from "@/lib/types";
 import { ACCENT_PRESETS } from "@/lib/accents";
 import { THEME_MODES } from "@/lib/constants";
+import { captureDeviceFix, type DeviceFix } from "@/lib/map/device-location";
 import { useTheme } from "@/components/theme/theme-provider";
 import { cn, timeAgo } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -173,6 +175,8 @@ export function SettingsView({ user }: { user: SettingsUser }) {
   const router = useRouter();
   const theme = useTheme();
   const [busy, setBusy] = React.useState<string | null>(null);
+  const [avatarBusy, setAvatarBusy] = React.useState(false);
+  const avatarInputRef = React.useRef<HTMLInputElement>(null);
   const [errors, setErrors] = React.useState<Record<string, string>>({});
 
   function applyFieldErrors(fieldErrors?: Record<string, string[]>) {
@@ -199,6 +203,8 @@ export function SettingsView({ user }: { user: SettingsUser }) {
   });
 
   const [prefs, setPrefs] = React.useState<UserPreferences>(user.prefs);
+  const [locationFix, setLocationFix] = React.useState<DeviceFix | null>(null);
+  const [locating, setLocating] = React.useState(false);
   const [current, setCurrent] = React.useState("");
   const [next, setNext] = React.useState("");
   const [confirm, setConfirm] = React.useState("");
@@ -339,6 +345,78 @@ export function SettingsView({ user }: { user: SettingsUser }) {
     setProfile((prev) => ({ ...prev, [key]: value }));
   }
 
+  async function resizeAvatar(file: File): Promise<Blob> {
+    if (!/^image\/(png|jpeg|webp)$/i.test(file.type)) throw new Error("Choose a PNG, JPEG or WebP image.");
+    if (file.size > 8 * 1024 * 1024) throw new Error("That image is larger than 8 MB.");
+    const bitmap = await createImageBitmap(file);
+    const canvas = document.createElement("canvas");
+    canvas.width = 256;
+    canvas.height = 256;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) throw new Error("Your browser could not process the image.");
+    const side = Math.min(bitmap.width, bitmap.height);
+    ctx.drawImage(bitmap, (bitmap.width - side) / 2, (bitmap.height - side) / 2, side, side, 0, 0, 256, 256);
+    bitmap.close();
+    return new Promise((resolve, reject) =>
+      canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error("Could not prepare the photo."))), "image/png")
+    );
+  }
+
+  async function uploadAvatar(file: File) {
+    setAvatarBusy(true);
+    try {
+      const blob = await resizeAvatar(file);
+      const form = new FormData();
+      form.append("file", new File([blob], "avatar.png", { type: "image/png" }));
+      const response = await fetch("/api/profile/avatar", { method: "POST", body: form });
+      const payload = (await response.json()) as { ok: boolean; url?: string; error?: string };
+      if (!payload.ok || !payload.url) {
+        toast.error(payload.error ?? "Photo upload failed.");
+        return;
+      }
+      setProfileField("avatarUrl", payload.url);
+      toast.success("Profile photo updated.");
+      router.refresh();
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Photo upload failed.");
+    } finally {
+      setAvatarBusy(false);
+    }
+  }
+
+  async function removeAvatar() {
+    if (!window.confirm("Remove your profile photo?")) return;
+    setAvatarBusy(true);
+    const response = await fetch("/api/profile/avatar", { method: "DELETE" });
+    setAvatarBusy(false);
+    if (!response.ok) {
+      toast.error("Could not remove the photo.");
+      return;
+    }
+    setProfileField("avatarUrl", "");
+    toast.success("Profile photo removed.");
+    router.refresh();
+  }
+
+  async function useDeviceLocation() {
+    setLocating(true);
+    const fix = await captureDeviceFix();
+    setLocating(false);
+    if (!fix) {
+      toast.error("Location not shared", {
+        description: "Allow location access in your browser, or type the country code manually.",
+      });
+      return;
+    }
+    setLocationFix(fix);
+    setProfile((prev) => ({
+      ...prev,
+      country: fix.country ?? prev.country,
+      timezone: fix.timeZone ?? prev.timezone,
+    }));
+    toast.success("Location captured", { description: "Save the profile to store your region on the map." });
+  }
+
   async function saveProfile(event: React.FormEvent) {
     event.preventDefault();
     setBusy("profile");
@@ -348,6 +426,16 @@ export function SettingsView({ user }: { user: SettingsUser }) {
       phone: profile.phone.trim() || undefined,
       country: profile.country.trim() || "",
       timezone: profile.timezone.trim(),
+      location: locationFix
+        ? {
+            latitude: locationFix.latitude,
+            longitude: locationFix.longitude,
+            accuracy: locationFix.accuracy,
+            timeZone: locationFix.timeZone,
+            region: locationFix.region,
+            city: locationFix.city,
+          }
+        : undefined,
       profession: profile.profession.trim() || undefined,
       skills: profile.skills,
       experience: profile.experience.trim() || undefined,
@@ -368,6 +456,7 @@ export function SettingsView({ user }: { user: SettingsUser }) {
       return;
     }
     toast.success(result.message ?? "Profile saved.");
+    setLocationFix(null);
     router.refresh();
   }
 
@@ -561,6 +650,26 @@ export function SettingsView({ user }: { user: SettingsUser }) {
                     placeholder="UTC"
                   />
                 </Field>
+                <div className="rounded-[6px] border border-border bg-muted/30 p-3 sm:col-span-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="max-w-[420px]">
+                      <p className="text-[12px] font-medium">Map region (optional)</p>
+                      <p className="text-[11px] leading-relaxed text-muted-foreground">
+                        Use your device location once to set country, time zone and your region on the member map.
+                        Only regional aggregates are shown — never an exact pin for other members.
+                      </p>
+                      {locationFix && (
+                        <p className="mt-1 text-[11px] text-emerald-600 dark:text-emerald-400">
+                          {[locationFix.city, locationFix.region].filter(Boolean).join(", ") || "Position captured"}
+                          {locationFix.accuracy ? ` · ±${Math.round(locationFix.accuracy)} m` : ""} — save to apply
+                        </p>
+                      )}
+                    </div>
+                    <Button type="button" size="sm" variant="outline" onClick={useDeviceLocation} loading={locating}>
+                      {!locating && <LocateFixed />} Use my current location
+                    </Button>
+                  </div>
+                </div>
                 <Field label="Website" error={errors.website}>
                   <Input
                     value={profile.website}
@@ -630,7 +739,7 @@ export function SettingsView({ user }: { user: SettingsUser }) {
             <Card>
               <CardHeader>
                 <CardTitle>Profile photo</CardTitle>
-                <CardDescription>Paste a hosted image URL. Signed uploads live under Files & storage.</CardDescription>
+                <CardDescription>Upload a photo — it is cropped and resized to 256px in your browser.</CardDescription>
               </CardHeader>
               <CardContent className="space-y-3">
                 <div className="flex items-center gap-3">
@@ -639,12 +748,46 @@ export function SettingsView({ user }: { user: SettingsUser }) {
                     <p className="truncate font-medium text-foreground">{profile.name || "Your name"}</p>
                     <p className="truncate">{user.email}</p>
                   </div>
+                  <div className="ml-auto flex items-center gap-1.5">
+                    <input
+                      ref={avatarInputRef}
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp"
+                      className="sr-only"
+                      onChange={(event) => {
+                        const file = event.target.files?.[0];
+                        event.target.value = "";
+                        if (file) void uploadAvatar(file);
+                      }}
+                    />
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => avatarInputRef.current?.click()}
+                      loading={avatarBusy}
+                    >
+                      Upload photo
+                    </Button>
+                    {profile.avatarUrl && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => void removeAvatar()}
+                        disabled={avatarBusy}
+                        aria-label="Remove profile photo"
+                      >
+                        <Trash2 className="size-3.5 text-destructive" />
+                      </Button>
+                    )}
+                  </div>
                 </div>
-                <Field label="Avatar URL" error={errors.avatarUrl}>
+                <Field label="Or use an image URL" error={errors.avatarUrl}>
                   <Input
-                    value={profile.avatarUrl}
+                    value={profile.avatarUrl.startsWith("/api/profile/avatar/") ? "" : profile.avatarUrl}
                     onChange={(e) => setProfileField("avatarUrl", e.target.value)}
-                    placeholder="https://"
+                    placeholder={profile.avatarUrl.startsWith("/api/profile/avatar/") ? "Uploaded photo in use" : "https://"}
                   />
                 </Field>
                 <Button type="submit" disabled={busy === "profile"} className="w-full">

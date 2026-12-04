@@ -4,10 +4,11 @@ const OPTIONS: sanitizeHtml.IOptions = {
   allowedTags: [
     "p", "br", "hr", "h1", "h2", "h3", "h4", "strong", "b", "em", "i", "u", "s", "del",
     "ul", "ol", "li", "blockquote", "a", "code", "pre", "span", "div",
-    "table", "thead", "tbody", "tfoot", "tr", "th", "td",
+    "table", "thead", "tbody", "tfoot", "tr", "th", "td", "img",
   ],
   allowedAttributes: {
     a: ["href", "target", "rel", "title"],
+    img: ["src", "alt", "width", "height", "style"],
     th: ["colspan", "rowspan", "style"],
     td: ["colspan", "rowspan", "style"],
     p: ["style"],
@@ -24,7 +25,7 @@ const OPTIONS: sanitizeHtml.IOptions = {
     },
   },
   allowedSchemes: ["http", "https", "mailto"],
-  allowedSchemesByTag: { a: ["http", "https", "mailto"] },
+  allowedSchemesByTag: { a: ["http", "https", "mailto"], img: ["http", "https"] },
   transformTags: {
     a: (tagName, attribs) => ({
       tagName,

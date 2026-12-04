@@ -46,13 +46,19 @@ import { SiteThemeToggle } from "@/components/marketing/site-theme-toggle";
 import { CurrencySelect } from "@/components/currency/currency-select";
 import { NavClock } from "@/components/system/nav-clock";
 import { AssistantPanel } from "@/components/app/assistant-panel";
+import { DeviceAccessMenu } from "@/components/app/device-access-menu";
+import { HistoryNav } from "@/components/app/history-nav";
+import { GlobalCodeBox } from "@/components/app/global-code-box";
 import { QuickSearch } from "@/components/app/quick-search";
 import { LiveRefresh } from "@/components/app/live-refresh";
+import { useLocale } from "@/components/providers/locale-provider";
+import { navKey } from "@/lib/i18n";
+import { LanguageMenu } from "@/components/app/language-menu";
 import { OfflineSyncManager } from "@/components/app/offline-sync-manager";
 import { ActionLogger } from "@/components/app/action-logger";
 import { PasscodeGate } from "@/components/app/passcode-gate";
 import { ScopePasscodeGate } from "@/components/app/scope-passcode-gate";
-import { BookOpen, Building2 } from "lucide-react";
+import { BookOpen, Building2, GraduationCap } from "lucide-react";
 import type { PasscodeScope } from "@/lib/types";
 
 export interface ShellUser {
@@ -63,6 +69,8 @@ export interface ShellUser {
   role: UserRole;
   planName?: string;
   orgId?: string | null;
+  institution?: boolean;
+  supervision?: boolean;
   adminArea?: boolean;
 }
 
@@ -101,12 +109,14 @@ function NavSection({
   items,
   collapsed,
   pathname,
+  badges,
   onNavigate,
 }: {
   label: string;
   items: { href: string; label: string; icon: React.ComponentType<{ className?: string }>; exact?: boolean }[];
   collapsed: boolean;
   pathname: string;
+  badges?: Record<string, number>;
   onNavigate?: () => void;
 }) {
   return (
@@ -114,6 +124,7 @@ function NavSection({
       {!collapsed && <p className="px-2 pt-3 pb-1 text-[10px] font-semibold uppercase tracking-[0.16em] text-muted-foreground/70">{label}</p>}
       {items.map((item) => {
         const active = isActive(pathname, item.href, item.exact);
+        const badge = badges?.[item.href] ?? 0;
         const Icon = item.icon;
         return (
           <Link
@@ -123,7 +134,7 @@ function NavSection({
             title={collapsed ? item.label : undefined}
             aria-current={active ? "page" : undefined}
             className={cn(
-              "group flex h-9 items-center gap-2.5 rounded-[4px] px-2.5 text-[13px] font-medium transition-colors",
+              "group relative flex h-9 items-center gap-2.5 rounded-[4px] px-2.5 text-[13px] font-medium transition-colors",
               active
                 ? "bg-primary/10 text-primary"
                 : "text-muted-foreground hover:bg-muted hover:text-foreground",
@@ -132,7 +143,15 @@ function NavSection({
           >
             <Icon className="size-4 shrink-0" />
             {!collapsed && <span className="truncate">{item.label}</span>}
-            {active && !collapsed && <span className="ml-auto size-1.5 rounded-full bg-primary" />}
+            {badge > 0 && !collapsed && (
+              <span className="ml-auto rounded-full bg-primary px-1.5 text-[10px] font-semibold leading-4 text-primary-foreground">
+                {badge > 99 ? "99+" : badge}
+              </span>
+            )}
+            {badge > 0 && collapsed && (
+              <span className="absolute right-1 top-1 size-1.5 rounded-full bg-primary" />
+            )}
+            {active && !collapsed && badge === 0 && <span className="ml-auto size-1.5 rounded-full bg-primary" />}
           </Link>
         );
       })}
@@ -143,34 +162,74 @@ function NavSection({
 function NavList({
   pathname,
   orgId,
+  institution,
+  supervision,
   adminArea,
   collapsed,
+  messageUnread = 0,
   onNavigate,
 }: {
   pathname: string;
   orgId?: string | null;
+  institution?: boolean;
+  supervision?: boolean;
   adminArea?: boolean;
   collapsed: boolean;
+  messageUnread?: number;
   onNavigate?: () => void;
 }) {
+  const { t } = useLocale();
+  const label = (href: string, fallback: string) => {
+    const key = navKey(href);
+    return key ? t(key) : fallback;
+  };
+  const mainItems = MAIN_NAV.map((item) => ({ ...item, label: label(item.href, item.label) }));
+  const workspaceItems = WORKSPACE_NAV.map((item) => ({ ...item, label: label(item.href, item.label) }));
+  const accountItems = ACCOUNT_NAV.map((item) => ({ ...item, label: label(item.href, item.label) }));
+  const badges: Record<string, number> = messageUnread > 0 ? { "/app/messages": messageUnread } : {};
   return (
     <nav className="flex-1 space-y-0.5 overflow-y-auto p-2">
-      <NavSection label="Workspace" items={MAIN_NAV} collapsed={collapsed} pathname={pathname} onNavigate={onNavigate} />
+      <NavSection
+        label="Workspace"
+        items={mainItems}
+        collapsed={collapsed}
+        pathname={pathname}
+        badges={badges}
+        onNavigate={onNavigate}
+      />
       {orgId && (
         <NavSection
           label="Organization"
-          items={[{ href: "/app/organization", label: "Org console", icon: Building2 }]}
+          items={[
+            { href: "/app/organization", label: label("/app/organization", "Org console"), icon: Building2 },
+            ...(institution
+              ? [
+                  { href: "/app/institution", label: label("/app/institution", "Institution"), icon: GraduationCap },
+                  { href: "/app/exams", label: label("/app/exams", "Exams"), icon: ClipboardList },
+                ]
+              : []),
+          ]}
           collapsed={collapsed}
           pathname={pathname}
           onNavigate={onNavigate}
         />
       )}
-      <NavSection label="Insight & billing" items={WORKSPACE_NAV} collapsed={collapsed} pathname={pathname} onNavigate={onNavigate} />
-      <NavSection label="Account" items={ACCOUNT_NAV} collapsed={collapsed} pathname={pathname} onNavigate={onNavigate} />
+      <NavSection
+        label="Insight & billing"
+        items={[
+          ...workspaceItems,
+          ...(!orgId ? [{ href: "/app/institution", label: label("/app/institution", "Institution plan"), icon: GraduationCap }] : []),
+          ...(supervision ? [{ href: "/app/supervision", label: label("/app/supervision", "Supervision"), icon: GraduationCap }] : []),
+        ]}
+        collapsed={collapsed}
+        pathname={pathname}
+        onNavigate={onNavigate}
+      />
+      <NavSection label={t("nav.account")} items={accountItems} collapsed={collapsed} pathname={pathname} onNavigate={onNavigate} />
       {adminArea && (
         <NavSection
           label="Administration"
-          items={[{ href: "/app/admin", label: "Dashboard", icon: Shield }]}
+          items={[{ href: "/app/admin", label: label("/app/admin", "Dashboard"), icon: Shield }]}
           collapsed={collapsed}
           pathname={pathname}
           onNavigate={onNavigate}
@@ -183,6 +242,7 @@ function NavList({
 export function AppShell({
   user,
   unread,
+  messageUnread = 0,
   hasPasscode,
   passcodeScopes,
   passcodeRequired = true,
@@ -193,6 +253,7 @@ export function AppShell({
 }: {
   user: ShellUser;
   unread: number;
+  messageUnread?: number;
   hasPasscode: boolean;
   passcodeScopes?: PasscodeScope[];
   passcodeRequired?: boolean;
@@ -280,7 +341,7 @@ export function AppShell({
         <div className={cn("flex h-14 items-center border-b border-border px-3", collapsed ? "justify-center" : "justify-between")}>
           <Logo showWordmark={!collapsed} href="/app" size={28} />
         </div>
-        <NavList pathname={pathname} orgId={user.orgId} adminArea={user.adminArea} collapsed={collapsed} />
+        <NavList pathname={pathname} orgId={user.orgId} institution={user.institution} supervision={user.supervision} adminArea={user.adminArea} collapsed={collapsed} messageUnread={messageUnread} />
         <div className="border-t border-border p-2">
           <button
             type="button"
@@ -315,19 +376,26 @@ export function AppShell({
               <NavList
                 pathname={pathname}
                 orgId={user.orgId}
+                institution={user.institution}
+                supervision={user.supervision}
                 adminArea={user.adminArea}
                 collapsed={false}
+                messageUnread={messageUnread}
                 onNavigate={() => setMobileOpen(false)}
               />
             </SheetContent>
           </Sheet>
 
+          <HistoryNav className="hidden lg:flex" />
           <QuickSearch className="min-w-0 flex-1 sm:max-w-md" />
 
           <div className="ml-auto flex items-center gap-1">
             <NavClock className="mr-1 hidden lg:inline-flex" />
             <CurrencySelect className="hidden md:inline-flex" />
+            <LanguageMenu />
             <CurrencySelect compact className="md:hidden" />
+            <GlobalCodeBox />
+            <DeviceAccessMenu />
             <AssistantPanel initialUnread={unread} {...assistant} />
             <Button variant="ghost" size="icon" asChild className="relative" aria-label="Notifications">
               <Link href="/app/notifications">

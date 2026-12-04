@@ -2,6 +2,8 @@ import { getStore } from "@/lib/db";
 import { AppError } from "@/lib/errors";
 import { nowIso, formatMoney } from "@/lib/utils";
 import type {
+  AddonDefinition,
+  AddonSubscription,
   BillingInterval,
   Coupon,
   CouponRedemption,
@@ -116,7 +118,7 @@ export function grossUpCents(netCents: number, feePct: number): { totalCents: nu
 }
 
 export interface CheckoutQuote {
-  kind: "subscription" | "storage" | "organization";
+  kind: "subscription" | "storage" | "organization" | "addon";
   targetId: string;
   interval: BillingInterval;
   method: PaymentMethod;
@@ -138,6 +140,7 @@ interface ResolvedItem {
   description: string;
   plan: Plan | null;
   couponPlanSlug: string | null;
+  addon?: { slug: string; ownerType: "user" | "organization"; ownerId: string };
 }
 
 async function resolveItem(user: User, input: { kind: CheckoutQuote["kind"]; targetId: string; interval: BillingInterval }): Promise<ResolvedItem> {
@@ -165,6 +168,26 @@ async function resolveItem(user: User, input: { kind: CheckoutQuote["kind"]; tar
       description: `${pkg.name} storage · ${pkg.capacityMb} MB`,
       plan: null,
       couponPlanSlug: null,
+    };
+  }
+  if (input.kind === "addon") {
+    const addon = await db.collection<AddonDefinition>("addons").get(input.targetId);
+    if (!addon || !addon.active) throw new AppError("That add-on is not available.", { status: 404 });
+    const org = user.orgId ? await db.collection<Organization>("organizations").get(user.orgId) : null;
+    const ownerType: "user" | "organization" =
+      addon.audience !== "user" && org?.status === "active" && org.ownerId === user.id ? "organization" : "user";
+    if (ownerType === "user" && addon.audience === "organization") {
+      throw new AppError("This add-on is purchased by the organization owner.", { status: 403 });
+    }
+    return {
+      baseCents: input.interval === "annual" ? addon.annualCents : addon.monthlyCents,
+      currency: addon.currency,
+      description: `${addon.name} add-on · ${input.interval === "annual" ? "annual" : "monthly"}${
+        ownerType === "organization" && org ? ` · ${org.name}` : ""
+      }`,
+      plan: null,
+      couponPlanSlug: null,
+      addon: { slug: addon.slug, ownerType, ownerId: ownerType === "organization" && org ? org.id : user.id },
     };
   }
   const org = await db.collection<Organization>("organizations").get(input.targetId);
@@ -269,13 +292,14 @@ export interface BillingData {
   referralDaysAvailable: number;
   feePcts: { card: number; mobile: number };
   refundWindowDays: number;
+  addons: Array<AddonDefinition & { activeUntil: string | null; ownerType: "user" | "organization" | null }>;
 }
 
 export async function getBillingData(user: User): Promise<BillingData> {
   const db = getStore();
   await vestReferrals(user.id);
   const ctx = await getEntitlements(user);
-  const [plans, packages, invoices, payments, refunds, storage, settings, refreshed] = await Promise.all([
+  const [plans, packages, invoices, payments, refunds, storage, settings, refreshed, addonDefs, addonRows] = await Promise.all([
     db.collection<Plan>("plan_definitions").find({ where: { active: true }, orderBy: { field: "order", direction: "asc" } }),
     db.collection<StoragePackage>("storage_packages").find({ where: { active: true }, orderBy: { field: "order", direction: "asc" } }),
     db.collection<Invoice>("invoices").find({
@@ -292,7 +316,19 @@ export async function getBillingData(user: User): Promise<BillingData> {
     getStorageSummary(user),
     platformSettings(),
     db.collection<User>("users").get(user.id),
+    db.collection<AddonDefinition>("addons").find({ where: { active: true }, orderBy: { field: "order", direction: "asc" } }),
+    db.collection<AddonSubscription>("addon_subscriptions").find({
+      where: { ownerType: "user", ownerId: user.id, status: "active" },
+    }),
   ]);
+  const orgAddonRows = ctx.org
+    ? await db.collection<AddonSubscription>("addon_subscriptions").find({
+        where: { ownerType: "organization", ownerId: ctx.org.id, status: "active" },
+      })
+    : [];
+  const liveAddons = [...addonRows, ...orgAddonRows].filter(
+    (row) => new Date(row.currentPeriodEnd).getTime() > Date.now()
+  );
   return {
     subscription: ctx.subscription,
     plan: ctx.plan,
@@ -311,6 +347,10 @@ export async function getBillingData(user: User): Promise<BillingData> {
     referralDaysAvailable: refreshed?.referralDaysAvailable ?? user.referralDaysAvailable ?? 0,
     feePcts: { card: settings?.cardFeePct ?? 6, mobile: settings?.mobileMoneyFeePct ?? 3 },
     refundWindowDays: settings?.refundWindowDays ?? 7,
+    addons: addonDefs.map((definition) => {
+      const row = liveAddons.find((entry) => entry.addonSlug === definition.slug);
+      return { ...definition, activeUntil: row?.currentPeriodEnd ?? null, ownerType: row?.ownerType ?? null };
+    }),
   };
 }
 
@@ -389,6 +429,7 @@ export async function startCheckout(
   };
   await db.collection<Invoice>("invoices").insert(invoice);
 
+  const addonItem = input.kind === "addon" ? await resolveItem(user, input) : null;
   const deviceId = await getDeviceId();
   const payment: Payment = {
     id: crypto.randomUUID(),
@@ -413,6 +454,9 @@ export async function startCheckout(
       description: quote.description,
       planId: input.kind === "subscription" ? input.targetId : null,
       orgId: input.kind === "organization" ? input.targetId : null,
+      addonSlug: addonItem?.addon?.slug ?? null,
+      addonOwnerType: addonItem?.addon?.ownerType ?? null,
+      addonOwnerId: addonItem?.addon?.ownerId ?? null,
       couponCode: quote.couponCode,
       planDiscountCents: quote.planDiscountCents,
       prorationCents: quote.prorationCents,
@@ -602,7 +646,43 @@ export async function activatePayment(paymentId: string, verification: { provide
     });
   }
 
-  if (payment.kind === "subscription" || payment.kind === "organization") {
+  if (payment.kind === "addon") {
+    const slug = payment.metadata?.addonSlug as string | undefined;
+    const ownerType = (payment.metadata?.addonOwnerType as "user" | "organization" | undefined) ?? "user";
+    const ownerId = (payment.metadata?.addonOwnerId as string | undefined) ?? payment.userId;
+    if (!slug) throw new AppError("Add-on details are missing from this payment. Contact support.", { status: 409 });
+    const existingRows = await db.collection<AddonSubscription>("addon_subscriptions").find({
+      where: { ownerType, ownerId, addonSlug: slug, status: "active" },
+      orderBy: { field: "currentPeriodEnd", direction: "desc" },
+      limit: 1,
+    });
+    const existingAddon = existingRows[0];
+    if (existingAddon && new Date(existingAddon.currentPeriodEnd).getTime() > Date.now()) {
+      const end = periodEnd(new Date(existingAddon.currentPeriodEnd), payment.interval ?? "monthly");
+      await db.collection<AddonSubscription>("addon_subscriptions").update(existingAddon.id, {
+        currentPeriodEnd: end.toISOString(),
+        lastPaymentId: payment.id,
+        updatedAt: now,
+      });
+    } else {
+      const start = new Date();
+      const record: AddonSubscription = {
+        id: crypto.randomUUID(),
+        ownerType,
+        ownerId,
+        addonSlug: slug,
+        interval: payment.interval ?? "monthly",
+        status: "active",
+        currentPeriodStart: start.toISOString(),
+        currentPeriodEnd: periodEnd(start, payment.interval ?? "monthly").toISOString(),
+        purchasedBy: payment.userId,
+        lastPaymentId: payment.id,
+        createdAt: now,
+        updatedAt: now,
+      };
+      await db.collection<AddonSubscription>("addon_subscriptions").insert(record);
+    }
+  } else if (payment.kind === "subscription" || payment.kind === "organization") {
     const planId = (payment.metadata?.planId as string | undefined) ?? payment.targetId;
     const plan =
       payment.kind === "organization"
@@ -708,7 +788,9 @@ export async function activatePayment(paymentId: string, verification: { provide
     userId: payment.userId,
     type: "billing",
     title: "Payment received",
-    body: `Your payment of ${formatMoney(payment.amountCents, payment.currency)} was verified and your ${payment.kind === "storage" ? "storage package" : "plan"} is active.`,
+    body: `Your payment of ${formatMoney(payment.amountCents, payment.currency)} was verified and your ${
+      payment.kind === "storage" ? "storage package" : payment.kind === "addon" ? "add-on" : "plan"
+    } is active.`,
     href: "/app/billing",
     dedupeKey: `payment:${payment.id}`,
   });
@@ -964,7 +1046,23 @@ export async function finalizeRefund(
     note,
     occurredAt: now,
   });
-  if (payment.kind === "subscription" || payment.kind === "organization") {
+  if (payment.kind === "addon") {
+    const slug = payment.metadata?.addonSlug as string | undefined;
+    const ownerType = (payment.metadata?.addonOwnerType as "user" | "organization" | undefined) ?? "user";
+    const ownerId = (payment.metadata?.addonOwnerId as string | undefined) ?? payment.userId;
+    if (slug) {
+      const rows = await db.collection<AddonSubscription>("addon_subscriptions").find({
+        where: { ownerType, ownerId, addonSlug: slug, status: "active" },
+      });
+      for (const row of rows) {
+        await db.collection<AddonSubscription>("addon_subscriptions").update(row.id, {
+          status: "canceled",
+          currentPeriodEnd: now,
+          updatedAt: now,
+        });
+      }
+    }
+  } else if (payment.kind === "subscription" || payment.kind === "organization") {
     const subs = await db
       .collection<Subscription>("subscriptions")
       .find({ where: { userId: payment.userId, status: { op: "in", value: ["active", "past_due", "trialing"] } } });

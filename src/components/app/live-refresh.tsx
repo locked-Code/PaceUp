@@ -57,7 +57,7 @@ export function LiveRefresh({ currentUserId }: { currentUserId: string }) {
               description: frame.data.body?.slice(0, 120),
               action: {
                 label: "Open chat",
-                onClick: () => router.push(`/app/projects/${frame.data?.projectId}?tab=chat`),
+                onClick: () => router.push(`/app/projects/${frame.data?.projectId}/chat`),
               },
             });
           }

@@ -39,7 +39,7 @@ import {
   resetPasswordSchema,
   type RegisterInput,
 } from "@/lib/validators";
-import type { PasscodeScope, User } from "@/lib/types";
+import type { MemberLocation, PasscodeScope, User } from "@/lib/types";
 import { nowIso, safeNextPath } from "@/lib/utils";
 
 const HOUR = 60 * 60 * 1000;
@@ -55,6 +55,32 @@ function limit(key: string, count: number, windowMs: number, message: string) {
       code: "rate_limited",
     });
   }
+}
+
+/** Stores only a validated, member-initiated device fix. */
+function toMemberLocation(
+  input:
+    | {
+        latitude: number;
+        longitude: number;
+        accuracy?: number | null;
+        timeZone?: string | null;
+        region?: string | null;
+        city?: string | null;
+      }
+    | undefined
+): MemberLocation | null {
+  if (!input) return null;
+  return {
+    latitude: input.latitude,
+    longitude: input.longitude,
+    accuracy: input.accuracy ?? null,
+    timeZone: input.timeZone?.slice(0, 64) || null,
+    region: input.region?.slice(0, 80) || null,
+    city: input.city?.slice(0, 80) || null,
+    source: "device",
+    capturedAt: nowIso(),
+  };
 }
 
 export async function registerAction(input: RegisterInput): Promise<
@@ -148,23 +174,26 @@ export async function updateProfileAction(input: unknown): Promise<ActionResult<
   return runAction(async () => {
     const user = await requireUser();
     const data = parse(profileSchema, input);
-    await getStore()
-      .collection<User>("users")
-      .update(user.id, {
-        name: data.name,
-        phone: data.phone || null,
-        country: data.country ? data.country.toUpperCase() : null,
-        timezone: data.timezone,
-        profession: data.profession || null,
-        skills: data.skills,
-        experience: data.experience || null,
-        bio: data.bio || null,
-        website: data.website || null,
-        avatarUrl: data.avatarUrl || null,
-        socials: data.socials ?? {},
-        profileVisibility: data.profileVisibility,
-        updatedAt: nowIso(),
-      });
+    const nextCountry = data.country ? data.country.toUpperCase() : null;
+    const update: Partial<User> = {
+      name: data.name,
+      phone: data.phone || null,
+      country: nextCountry,
+      timezone: data.timezone,
+      profession: data.profession || null,
+      skills: data.skills,
+      experience: data.experience || null,
+      bio: data.bio || null,
+      website: data.website || null,
+      avatarUrl: data.avatarUrl || null,
+      socials: data.socials ?? {},
+      profileVisibility: data.profileVisibility,
+      updatedAt: nowIso(),
+    };
+    if (data.location !== undefined) update.location = toMemberLocation(data.location);
+    // A manually changed country invalidates an older device fix.
+    else if ((user.country ?? null) !== nextCountry) update.location = null;
+    await getStore().collection<User>("users").update(user.id, update);
     revalidatePath("/app", "layout");
     return ok(undefined, "Profile saved.");
   });
@@ -206,6 +235,7 @@ export async function completeOnboardingAction(input: unknown): Promise<ActionRe
         profession: data.profession || null,
         country: data.country ? data.country.toUpperCase() : null,
         timezone: data.timezone,
+        location: toMemberLocation(data.location),
         skills: data.skills,
         bio: data.bio || null,
         onboardingComplete: true,

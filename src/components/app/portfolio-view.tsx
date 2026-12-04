@@ -3,7 +3,7 @@
 import * as React from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ClipboardCopy, Link2, Plus, Quote, ShieldCheck, ThumbsDown, ThumbsUp } from "lucide-react";
+import { ClipboardCopy, FileText, Link2, Plus, Quote, ShieldCheck, ThumbsDown, ThumbsUp } from "lucide-react";
 import { toast } from "sonner";
 import type { PortfolioData } from "@/server/services/portfolio";
 import { formatDate, timeAgo } from "@/lib/utils";
@@ -17,13 +17,25 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { EmptyState } from "@/components/ui/empty-state";
 import { RoleBadge } from "@/components/app/status-badges";
 import { TeamRecommendDialog } from "@/components/app/team-recommend-dialog";
+import { CvDialog } from "@/components/app/cv-dialog";
 import {
   createPortfolioShareAction,
   respondPortfolioAccessRequestAction,
   revokePortfolioShareAction,
 } from "@/server/actions/portfolio";
 
-export function PortfolioView({ data, appUrl }: { data: PortfolioData; appUrl: string }) {
+export function PortfolioView({
+  data,
+  appUrl,
+  ownerName,
+  ownerEmail,
+}: {
+  data: PortfolioData;
+  appUrl: string;
+  ownerName: string;
+  ownerEmail: string | null;
+}) {
+  const [cvOpen, setCvOpen] = React.useState(false);
   const router = useRouter();
   const [createOpen, setCreateOpen] = React.useState(false);
   const [label, setLabel] = React.useState("");
@@ -116,10 +128,17 @@ export function PortfolioView({ data, appUrl }: { data: PortfolioData; appUrl: s
             {data.recommendations.length === 1 ? "" : "s"}
           </p>
         </div>
-        <Button size="sm" onClick={() => setCreateOpen(true)}>
-          <Plus /> New share link
-        </Button>
+        <div className="flex gap-2">
+          <Button size="sm" variant="outline" onClick={() => setCvOpen(true)}>
+            <FileText /> CV
+          </Button>
+          <Button size="sm" onClick={() => setCreateOpen(true)}>
+            <Plus /> New share link
+          </Button>
+        </div>
       </div>
+
+      <CvDialog open={cvOpen} onOpenChange={setCvOpen} name={ownerName} email={ownerEmail} data={data} />
 
       {pending.length > 0 && (
         <Card className="border-amber-500/30">

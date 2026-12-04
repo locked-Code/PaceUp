@@ -8,8 +8,8 @@ import { requireAdminPageAction } from "@/server/admin-access";
 import { fail, ok, type ActionResult } from "@/lib/errors";
 import { logAudit } from "@/server/access";
 import { notify } from "@/lib/notify";
-import { pricePackage } from "@/lib/pricing";
-import type { Plan, PlatformSettings, StoragePackage, User } from "@/lib/types";
+import { pricePackage, STORAGE_MARGIN_MAX_PCT, STORAGE_MARGIN_MIN_PCT } from "@/lib/pricing";
+import type { AddonDefinition, Plan, PlatformSettings, StoragePackage, User } from "@/lib/types";
 import { nowIso } from "@/lib/utils";
 import { parse, runAction } from "@/server/action-utils";
 import { createTesterInvites, revokeTesterInvite } from "@/server/services/testers";
@@ -142,7 +142,10 @@ export async function updatePlanAction(planId: string, input: unknown): Promise<
 const packageUpdateSchema = z.object({
   monthlyPriceCents: z.number().int().min(0).max(10_000_000),
   annualPriceCents: z.number().int().min(0).max(100_000_000),
-  targetMarginPct: z.number().min(0).max(90),
+  targetMarginPct: z
+    .number()
+    .min(STORAGE_MARGIN_MIN_PCT, `Storage margin cannot be below ${STORAGE_MARGIN_MIN_PCT}%.`)
+    .max(STORAGE_MARGIN_MAX_PCT, `Storage margin cannot exceed ${STORAGE_MARGIN_MAX_PCT}%.`),
   active: z.boolean(),
 });
 
@@ -172,6 +175,38 @@ export async function updateStoragePackageAction(packageId: string, input: unkno
   });
 }
 
+const addonUpdateSchema = z.object({
+  monthlyCents: z.number().int().min(0).max(10_000_000),
+  annualCents: z.number().int().min(0).max(100_000_000),
+  active: z.boolean(),
+});
+
+export async function updateAddonAction(addonId: string, input: unknown): Promise<ActionResult<undefined>> {
+  return runAction(async () => {
+    const { user: admin } = await requireAdminPageAction("pricing", "manage");
+    const data = parse(addonUpdateSchema, input);
+    const db = getStore();
+    const addon = await db.collection<AddonDefinition>("addons").get(addonId);
+    if (!addon) return fail("Add-on not found.");
+    await db.collection<AddonDefinition>("addons").update(addon.id, {
+      monthlyCents: data.monthlyCents,
+      annualCents: data.annualCents,
+      active: data.active,
+      updatedAt: nowIso(),
+    });
+    await logAudit({
+      actor: admin,
+      action: "admin.addon.update",
+      targetType: "addon",
+      targetId: addon.id,
+      meta: { monthly: data.monthlyCents, annual: data.annualCents, active: data.active },
+    });
+    revalidatePath("/app/admin/pricing");
+    revalidatePath("/app/billing");
+    return ok(undefined, `${addon.name} add-on updated.`);
+  });
+}
+
 export async function applyRecommendedPackagePriceAction(packageId: string): Promise<ActionResult<{ monthlyPriceCents: number }>> {
   return runAction(async () => {
     const { user: admin } = await requireAdminPageAction("pricing", "manage");
@@ -182,8 +217,11 @@ export async function applyRecommendedPackagePriceAction(packageId: string): Pro
     ]);
     if (!pkg) return fail("Storage package not found.");
     if (!settings) return fail("Platform settings are missing.");
-    const { annualFromMonthly } = await import("@/lib/pricing");
-    const pricing = pricePackage(pkg, settings.costAssumptions);
+    const { annualFromMonthly, clampStorageMargin } = await import("@/lib/pricing");
+    const pricing = pricePackage(
+      { ...pkg, targetMarginPct: clampStorageMargin(pkg.targetMarginPct) },
+      settings.costAssumptions
+    );
     if (!Number.isFinite(pricing.recommendedCents) || pricing.recommendedCents <= 0) {
       return fail("Costs and margin do not produce a valid price. Adjust the assumptions first.");
     }

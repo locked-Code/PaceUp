@@ -3,10 +3,10 @@ import path from "node:path";
 import { getStore } from "@/lib/db";
 import { AppError } from "@/lib/errors";
 import { nowIso } from "@/lib/utils";
-import type { Project, Resource, StoragePackage, User } from "@/lib/types";
+import type { Project, Resource, ResourceFolder, StoragePackage, User } from "@/lib/types";
 import { getEntitlements } from "@/server/entitlements";
 import { logAudit, requireProjectAccess } from "@/server/access";
-import { deleteR2File, r2Configured } from "@/server/services/r2";
+import { deleteR2File, r2Configured, saveR2File } from "@/server/services/r2";
 
 export const STORAGE_CATEGORIES = [
   "images",
@@ -172,7 +172,15 @@ export async function saveLocalFile(
   buffer: Buffer,
   project: Project,
   uploader: User,
-  meta: { title: string; description?: string; mimeType: string; fileName: string; visibility: Resource["visibility"] }
+  meta: {
+    title: string;
+    description?: string;
+    mimeType: string;
+    fileName: string;
+    visibility: Resource["visibility"];
+    phaseId?: string | null;
+    batchId?: string | null;
+  }
 ): Promise<Resource> {
   const owner = await getStore().collection<User>("users").get(project.ownerId);
   if (!owner) throw new AppError("Project owner account not found.", { status: 409 });
@@ -190,6 +198,8 @@ export async function saveLocalFile(
     id,
     ownerId: owner.id,
     projectId: project.id,
+    phaseId: meta.phaseId ?? null,
+    batchId: meta.batchId ?? null,
     uploaderId: uploader.id,
     kind: "file",
     title: meta.title,
@@ -217,6 +227,63 @@ export async function deleteLocalFile(publicId: string): Promise<void> {
   await fs.unlink(path.join(localMediaDir(), path.basename(publicId))).catch(() => undefined);
 }
 
+/**
+ * Attachments for direct conversations. They count against the uploader's
+ * quota, carry the thread id for access checks, and never belong to a project.
+ */
+export async function saveThreadFile(
+  buffer: Buffer,
+  threadId: string,
+  user: User,
+  meta: { title: string; mimeType: string; fileName: string }
+): Promise<Resource> {
+  await assertUploadAllowed(user, buffer.byteLength, meta.mimeType, meta.fileName);
+  const provider = mediaProvider();
+  const id = crypto.randomUUID();
+  const ext = path.extname(meta.fileName).slice(0, 12).replace(/[^.a-zA-Z0-9]/g, "");
+  let publicId: string;
+  let url: string;
+
+  if (provider === "r2") {
+    const objectPath = `paceup/direct/${user.id}/${threadId}/${id}${ext}`;
+    await saveR2File(buffer, objectPath, meta.mimeType);
+    publicId = objectPath;
+    url = `/api/resources/${id}/download`;
+  } else {
+    const dir = localMediaDir();
+    await fs.mkdir(dir, { recursive: true });
+    publicId = `${id}${ext}`;
+    await fs.writeFile(path.join(dir, publicId), buffer);
+    url = `/api/resources/${id}/download`;
+  }
+
+  const now = nowIso();
+  const resource: Resource = {
+    id,
+    ownerId: user.id,
+    projectId: null,
+    phaseId: null,
+    batchId: null,
+    threadId,
+    uploaderId: user.id,
+    kind: "file",
+    title: meta.title,
+    description: null,
+    fileName: meta.fileName,
+    mimeType: meta.mimeType,
+    sizeBytes: buffer.byteLength,
+    url,
+    publicId,
+    provider,
+    visibility: "private",
+    uploadedAt: now,
+    createdAt: now,
+    updatedAt: now,
+  };
+  await getStore().collection<Resource>("resources").insert(resource);
+  return resource;
+}
+
 /* ------------------------------- Resources ------------------------------- */
 
 export async function createResourceRecord(input: {
@@ -233,12 +300,18 @@ export async function createResourceRecord(input: {
   mimeType?: string;
   sizeBytes: number;
   visibility: Resource["visibility"];
+  phaseId?: string | null;
+  batchId?: string | null;
+  threadId?: string | null;
 }): Promise<Resource> {
   const now = nowIso();
   const resource: Resource = {
     id: crypto.randomUUID(),
     ownerId: input.owner.id,
     projectId: input.project.id,
+    phaseId: input.phaseId ?? null,
+    batchId: input.batchId ?? null,
+    threadId: input.threadId ?? null,
     uploaderId: input.uploader.id,
     kind: input.kind,
     title: input.title,
@@ -283,4 +356,69 @@ export async function deleteResourceRecord(user: User, projectId: string, resour
     targetId: resourceId,
     meta: { projectId, bytes: resource.sizeBytes },
   });
+}
+
+/* -------------------------------- Folders -------------------------------- */
+
+export async function getResourceFolders(ownerId: string): Promise<ResourceFolder[]> {
+  const folders = await getStore().collection<ResourceFolder>("resource_folders").find({ where: { ownerId } });
+  return folders.sort((a, b) => a.name.localeCompare(b.name));
+}
+
+function cleanFolderName(name: string): string {
+  const trimmed = name.trim().replace(/\s+/g, " ").slice(0, 60);
+  if (!trimmed) throw new AppError("Give the folder a name.", { status: 400 });
+  return trimmed;
+}
+
+export async function createResourceFolder(user: User, name: string): Promise<ResourceFolder> {
+  const db = getStore();
+  const existing = await getResourceFolders(user.id);
+  if (existing.length >= 50) throw new AppError("You can keep up to 50 storage folders.", { status: 409 });
+  const clean = cleanFolderName(name);
+  if (existing.some((folder) => folder.name.toLowerCase() === clean.toLowerCase())) {
+    throw new AppError("A folder with that name already exists.", { status: 409 });
+  }
+  const now = nowIso();
+  const folder: ResourceFolder = { id: crypto.randomUUID(), ownerId: user.id, name: clean, createdAt: now, updatedAt: now };
+  await db.collection<ResourceFolder>("resource_folders").insert(folder);
+  return folder;
+}
+
+async function requireFolder(user: User, folderId: string): Promise<ResourceFolder> {
+  const folder = await getStore().collection<ResourceFolder>("resource_folders").get(folderId);
+  if (!folder || folder.ownerId !== user.id) throw new AppError("Folder not found.", { status: 404 });
+  return folder;
+}
+
+export async function renameResourceFolder(user: User, folderId: string, name: string): Promise<ResourceFolder> {
+  const folder = await requireFolder(user, folderId);
+  const clean = cleanFolderName(name);
+  const others = (await getResourceFolders(user.id)).filter((row) => row.id !== folderId);
+  if (others.some((row) => row.name.toLowerCase() === clean.toLowerCase())) {
+    throw new AppError("A folder with that name already exists.", { status: 409 });
+  }
+  const updated = await getStore()
+    .collection<ResourceFolder>("resource_folders")
+    .update(folderId, { name: clean, updatedAt: nowIso() });
+  return updated ?? folder;
+}
+
+export async function deleteResourceFolder(user: User, folderId: string): Promise<void> {
+  await requireFolder(user, folderId);
+  const db = getStore();
+  const files = await db.collection<Resource>("resources").find({ where: { ownerId: user.id, folderId } });
+  await Promise.all(files.map((file) => db.collection<Resource>("resources").update(file.id, { folderId: null })));
+  await db.collection<ResourceFolder>("resource_folders").remove(folderId);
+}
+
+export async function moveResourceToFolder(user: User, resourceId: string, folderId: string | null): Promise<Resource> {
+  const db = getStore();
+  const resource = await db.collection<Resource>("resources").get(resourceId);
+  if (!resource || resource.ownerId !== user.id || resource.kind !== "file") {
+    throw new AppError("File not found in your storage.", { status: 404 });
+  }
+  if (folderId) await requireFolder(user, folderId);
+  const updated = await db.collection<Resource>("resources").update(resourceId, { folderId: folderId ?? null });
+  return updated ?? resource;
 }

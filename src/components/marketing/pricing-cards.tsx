@@ -81,6 +81,7 @@ export function PricingCards({
                   <li key={feature} className="flex gap-2.5 text-[13px] text-foreground/85">
                     <Check className="mt-0.5 size-4 shrink-0 text-primary" />
                     <span>{feature}</span>
+                    {/* <b>All stuff</b> */}
                   </li>
                 ))}
               </ul>

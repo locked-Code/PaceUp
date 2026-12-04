@@ -384,21 +384,32 @@
     scrollbar-width: none;
   }
 
-  .leaflet-container {
+  .maplibregl-map {
     font-family: inherit;
-    background: hsl(var(--muted));
     z-index: 0;
   }
-  .theme-dark .leaflet-tile {
-    filter: invert(1) hue-rotate(185deg) brightness(0.85) contrast(0.9);
-  }
-  .leaflet-control-attribution {
+  .maplibregl-ctrl-attrib {
     font-size: 10px !important;
     background: hsl(var(--card) / 0.8) !important;
     color: hsl(var(--muted-foreground)) !important;
   }
-  .leaflet-control-attribution a {
+  .maplibregl-ctrl-attrib a {
     color: hsl(var(--primary)) !important;
+  }
+  .maplibregl-ctrl-group {
+    background: hsl(var(--card)) !important;
+  }
+  .maplibregl-ctrl-group button + button {
+    border-top-color: hsl(var(--border)) !important;
+  }
+  .maplibregl-ctrl button .maplibregl-ctrl-icon {
+    filter: none;
+  }
+  .theme-dark .maplibregl-ctrl button .maplibregl-ctrl-icon,
+  .theme-midnight .maplibregl-ctrl button .maplibregl-ctrl-icon,
+  .theme-black .maplibregl-ctrl button .maplibregl-ctrl-icon,
+  .theme-graphite .maplibregl-ctrl button .maplibregl-ctrl-icon {
+    filter: invert(1);
   }
 
   .clock-loop-hand {

@@ -26,15 +26,51 @@ interface MailInput {
   meta?: Record<string, unknown>;
 }
 
-async function storeOutbox(message: Omit<OutboxMessage, "id" | "createdAt" | "updatedAt">) {
+async function storeOutbox(message: Omit<OutboxMessage, "id" | "createdAt" | "updatedAt" | "status">) {
   const now = nowIso();
   await getStore()
     .collection<OutboxMessage>("outbox")
-    .insert({ ...message, id: crypto.randomUUID(), createdAt: now, updatedAt: now });
+    .insert({
+      ...message,
+      status: "queued",
+      attempts: 0,
+      lastAttemptAt: null,
+      error: null,
+      provider: null,
+      sentAt: null,
+      id: crypto.randomUUID(),
+      createdAt: now,
+      updatedAt: now,
+    });
+}
+
+async function deliverWithResend(input: { to: string; subject: string; html: string; text?: string }): Promise<{ ok: boolean; error?: string }> {
+  const apiKey = process.env.RESEND_API_KEY;
+  const from = process.env.MAIL_FROM ?? "PaceUp <no-reply@paceup.app>";
+  if (!apiKey) return { ok: false, error: "resend_not_configured" };
+  try {
+    const res = await fetch("https://api.resend.com/emails", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ from, to: [input.to], subject: input.subject, html: input.html, text: input.text }),
+      cache: "no-store",
+    });
+    if (!res.ok) {
+      const body = await res.text();
+      console.error(`[paceup:mail] Resend error ${res.status}: ${body.slice(0, 300)}`);
+      return { ok: false, error: `resend_${res.status}` };
+    }
+    return { ok: true };
+  } catch (err) {
+    console.error("[paceup:mail] Delivery failed:", err);
+    return { ok: false, error: "network" };
+  }
 }
 
 export async function sendMail(input: MailInput): Promise<{ delivered: boolean; queued: boolean }> {
-  const from = process.env.MAIL_FROM ?? "PaceUp <no-reply@paceup.app>";
   const apiKey = process.env.RESEND_API_KEY;
 
   if (!apiKey) {
@@ -50,48 +86,122 @@ export async function sendMail(input: MailInput): Promise<{ delivered: boolean; 
     return { delivered: false, queued: true };
   }
 
-  try {
-    const res = await fetch("https://api.resend.com/emails", {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${apiKey}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        from,
-        to: [input.to],
-        subject: input.subject,
-        html: input.html,
-        text: input.text,
-      }),
-      cache: "no-store",
-    });
-    if (!res.ok) {
-      const body = await res.text();
-      console.error(`[paceup:mail] Resend error ${res.status}: ${body.slice(0, 300)}`);
-      await storeOutbox({
-        channel: "email",
-        to: input.to,
-        subject: input.subject,
-        body: input.html,
-        kind: input.kind,
-        meta: { ...input.meta, deliveryError: `resend_${res.status}` },
-      });
-      return { delivered: false, queued: true };
-    }
-    return { delivered: true, queued: false };
-  } catch (err) {
-    console.error("[paceup:mail] Delivery failed:", err);
-    await storeOutbox({
+  const result = await deliverWithResend({ to: input.to, subject: input.subject, html: input.html, text: input.text });
+  if (result.ok) return { delivered: true, queued: false };
+
+  const now = nowIso();
+  const row = await getStore()
+    .collection<OutboxMessage>("outbox")
+    .insert({
+      id: crypto.randomUUID(),
       channel: "email",
       to: input.to,
       subject: input.subject,
       body: input.html,
       kind: input.kind,
-      meta: { ...input.meta, deliveryError: "network" },
+      status: "failed",
+      attempts: 1,
+      lastAttemptAt: now,
+      error: result.error ?? "unknown",
+      provider: "resend",
+      sentAt: null,
+      meta: input.meta,
+      createdAt: now,
+      updatedAt: now,
     });
-    return { delivered: false, queued: true };
+  console.error(`[paceup:mail] Queued failed ${input.kind} email ${row.id} for retry`);
+  return { delivered: false, queued: true };
+}
+
+/**
+ * Send queued email from the outbox. The admin console calls this; it is
+ * idempotent enough to retry safely because statuses are checked per row.
+ */
+export async function flushOutbox(options: { limit?: number; includeFailed?: boolean } = {}): Promise<{
+  configured: boolean;
+  sent: number;
+  failed: number;
+  skipped: number;
+}> {
+  if (!process.env.RESEND_API_KEY) return { configured: false, sent: 0, failed: 0, skipped: 0 };
+  const db = getStore();
+  const rows = await db.collection<OutboxMessage>("outbox").find({
+    where: { channel: "email" },
+    orderBy: { field: "createdAt", direction: "asc" },
+  });
+  const staleBefore = Date.now() - 15 * 60 * 1000;
+  const candidates = rows
+    .filter(
+      (row) =>
+        row.status === undefined ||
+        row.status === "queued" ||
+        (options.includeFailed && row.status === "failed") ||
+        // A crash mid-send must not leave a row stuck in "sending" forever.
+        (row.status === "sending" && row.lastAttemptAt != null && new Date(row.lastAttemptAt).getTime() < staleBefore)
+    )
+    .filter((row) => (row.attempts ?? 0) < 5)
+    .slice(0, options.limit ?? 20);
+  let sent = 0;
+  let failed = 0;
+  let skipped = 0;
+  for (const row of candidates) {
+    await db.collection<OutboxMessage>("outbox").update(row.id, { status: "sending", updatedAt: nowIso() });
+    const result = await deliverWithResend({
+      to: row.to,
+      subject: row.subject ?? "PaceUp",
+      html: row.body,
+    });
+    const now = nowIso();
+    if (result.ok) {
+      sent++;
+      await db.collection<OutboxMessage>("outbox").update(row.id, {
+        status: "sent",
+        sentAt: now,
+        error: null,
+        provider: "resend",
+        attempts: (row.attempts ?? 0) + 1,
+        lastAttemptAt: now,
+        updatedAt: now,
+      });
+    } else {
+      const attempts = (row.attempts ?? 0) + 1;
+      if (attempts >= 5) skipped++;
+      failed++;
+      await db.collection<OutboxMessage>("outbox").update(row.id, {
+        status: "failed",
+        error: result.error ?? "unknown",
+        provider: "resend",
+        attempts,
+        lastAttemptAt: now,
+        updatedAt: now,
+      });
+    }
   }
+  return { configured: true, sent, failed, skipped };
+}
+
+export interface OutboxRow extends OutboxMessage {
+  status: NonNullable<OutboxMessage["status"]>;
+}
+
+export async function listOutbox(options: { status?: string; limit?: number } = {}): Promise<OutboxRow[]> {
+  const rows = await getStore()
+    .collection<OutboxMessage>("outbox")
+    .find({ orderBy: { field: "createdAt", direction: "desc" }, limit: 300 });
+  return rows
+    .map((row) => ({ ...row, status: row.status ?? ("queued" as const) }))
+    .filter((row) => !options.status || options.status === "all" || row.status === options.status)
+    .slice(0, options.limit ?? 100);
+}
+
+export async function outboxSummary(): Promise<Record<"queued" | "sending" | "sent" | "failed", number> & { total: number }> {
+  const rows = await getStore().collection<OutboxMessage>("outbox").find();
+  const summary = { queued: 0, sending: 0, sent: 0, failed: 0, total: rows.length };
+  for (const row of rows) {
+    const status = row.status ?? "queued";
+    summary[status] += 1;
+  }
+  return summary;
 }
 
 export async function sendSms(to: string, body: string, kind: EmailKind = "otp"): Promise<void> {
@@ -126,7 +236,7 @@ export async function sendSms(to: string, body: string, kind: EmailKind = "otp")
   }
 }
 
-function layout(title: string, bodyHtml: string): string {
+export function layout(title: string, bodyHtml: string): string {
   return `<!doctype html><html><body style="margin:0;background:#f4f6fb;font-family:Segoe UI,Helvetica,Arial,sans-serif;color:#0f172a">
   <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f4f6fb;padding:32px 12px">
     <tr><td align="center">
@@ -147,7 +257,7 @@ function layout(title: string, bodyHtml: string): string {
   </table></body></html>`;
 }
 
-function button(href: string, label: string): string {
+export function button(href: string, label: string): string {
   return `<p style="margin:22px 0"><a href="${href}" style="display:inline-block;background:#0033FF;color:#ffffff;text-decoration:none;padding:11px 18px;border-radius:4px;font-weight:600">${escapeHtml(label)}</a></p>`;
 }
 

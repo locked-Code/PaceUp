@@ -10,6 +10,9 @@ import { getAccent } from "@/lib/accents";
 import { cn } from "@/lib/utils";
 import { Toaster } from "@/components/ui/toaster";
 import { ThemeProvider } from "@/components/theme/theme-provider";
+import { UserContextProvider } from "@/components/providers/user-context-provider";
+import { GEO_COOKIE, parseGeoContext } from "@/lib/geo/context";
+import { LOCALE_COOKIE, normalizeLocale } from "@/lib/i18n";
 import { PwaRegister } from "@/components/app/pwa-register";
 import { AppBootSplash } from "@/components/system/app-boot-splash";
 import { NavigationLoader } from "@/components/system/navigation-loader";
@@ -107,6 +110,8 @@ export default async function RootLayout({ children }: { children: React.ReactNo
     user?.prefs.reducedMotion ?? cookieStore.get("paceup_reduced_motion")?.value === "true";
   const passcodeScopes = user?.passcodeScopes?.length ? user.passcodeScopes : ["app"];
   const holdForPasscode = Boolean(user?.passcodeHash) && passcodeScopes.includes("app");
+  const geoContext = parseGeoContext(cookieStore.get(GEO_COOKIE)?.value);
+  const locale = normalizeLocale(cookieStore.get(LOCALE_COOKIE)?.value);
 
   const themeClass = `theme-${theme}`;
 
@@ -119,7 +124,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
 
   return (
     <html
-      lang="en"
+      lang={locale}
       className={cn(
         GeistSans.variable,
         GeistMono.variable,
@@ -134,11 +139,13 @@ export default async function RootLayout({ children }: { children: React.ReactNo
       <body className="min-h-dvh bg-background font-sans text-foreground antialiased">
         <JsonLd data={[organizationSchema(), websiteSchema()]} />
         <ThemeProvider initialMode={theme as ThemeMode} initialAccent={accentId} authenticated={Boolean(user)}>
-          {children}
-          <Toaster />
-          <PwaRegister />
-          <AppBootSplash holdForUnlock={holdForPasscode} />
-          <NavigationLoader />
+          <UserContextProvider initialGeo={geoContext}>
+            {children}
+            <Toaster />
+            <PwaRegister />
+            <AppBootSplash holdForUnlock={holdForPasscode} />
+            <NavigationLoader />
+          </UserContextProvider>
         </ThemeProvider>
       </body>
     </html>

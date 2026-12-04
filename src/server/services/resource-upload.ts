@@ -1,7 +1,7 @@
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import path from "node:path";
-import { ok, type ActionResult } from "@/lib/errors";
+import { AppError, ok, type ActionResult } from "@/lib/errors";
 import { getStore } from "@/lib/db";
 import { requireProjectAccess } from "@/server/access";
 import { emitToProject } from "@/lib/realtime";
@@ -20,6 +20,30 @@ import {
 import { saveR2File } from "@/server/services/r2";
 
 const visibilitySchema = z.enum(["private", "members", "project", "public"]);
+
+/** Files can belong to the whole project, one phase or one batch. */
+async function resolveScope(
+  projectId: string,
+  formData: FormData
+): Promise<{ phaseId: string | null; batchId: string | null }> {
+  const db = getStore();
+  const rawPhase = String(formData.get("phaseId") ?? "").trim();
+  const rawBatch = String(formData.get("batchId") ?? "").trim();
+  let phaseId: string | null = null;
+  let batchId: string | null = null;
+  if (rawBatch) {
+    const batch = await db.collection<{ projectId: string; phaseId?: string | null }>("batches").get(rawBatch);
+    if (!batch || batch.projectId !== projectId) throw new AppError("That batch does not belong to this project.", { status: 422 });
+    batchId = rawBatch;
+    phaseId = batch.phaseId ?? rawPhase ?? null;
+  }
+  if (rawPhase) {
+    const phase = await db.collection<{ projectId: string }>("phases").get(rawPhase);
+    if (!phase || phase.projectId !== projectId) throw new AppError("That phase does not belong to this project.", { status: 422 });
+    phaseId = rawPhase;
+  }
+  return { phaseId, batchId };
+}
 
 async function projectOwner(projectId: string): Promise<User> {
   const project = await getStore().collection("projects").get(projectId);
@@ -46,6 +70,7 @@ export async function uploadProjectFile(
   const title = String(formData.get("title") ?? file.name).slice(0, 160).trim() || file.name.slice(0, 160);
   const description = String(formData.get("description") ?? "").slice(0, 1000) || undefined;
   const visibility = visibilitySchema.catch("project").parse(String(formData.get("visibility") ?? "project"));
+  const scope = await resolveScope(projectId, formData);
 
   const owner = await projectOwner(projectId);
   const buffer = Buffer.from(await file.arrayBuffer());
@@ -72,6 +97,8 @@ export async function uploadProjectFile(
       mimeType,
       sizeBytes: buffer.byteLength,
       visibility,
+      phaseId: scope.phaseId,
+      batchId: scope.batchId,
     });
     await getStore().collection<Resource>("resources").update(resource.id, {
       url: `/api/resources/${resource.id}/download`,
@@ -110,6 +137,8 @@ export async function uploadProjectFile(
     mimeType,
     fileName,
     visibility,
+    phaseId: scope.phaseId,
+    batchId: scope.batchId,
   });
   await logActivity({
     projectId,

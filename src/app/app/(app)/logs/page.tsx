@@ -15,6 +15,7 @@ export const dynamic = "force-dynamic";
 const CATEGORIES: { id: AppLogCategory | "all"; label: string }[] = [
   { id: "all", label: "All" },
   { id: "payment", label: "Payments" },
+  { id: "chat", label: "Chat" },
   { id: "upload", label: "Uploads" },
   { id: "download", label: "Downloads" },
   { id: "click", label: "Clicks" },

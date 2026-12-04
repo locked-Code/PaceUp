@@ -393,7 +393,7 @@ export const DOC_SECTIONS: DocSection[] = [
       {
         paragraphs: [
           "Pro is $13/month (10 projects, 10 members per project, 100 MB storage, 300 AI assists). Premium is $27/month (50 projects, 50 members, 1 GB, 1,500 AI assists) and Max is $58/month (250 projects, 200 members, 10 GB, 5,000 AI assists). Premium and Max include every standard feature — analytics, exports, the canvas, org chart, sub-teams, assistants and priority support — and differ mainly in limits and storage. The Organization plan is the only one that adds organization features.",
-          "Organization is $97/month for 5 seats and 500 projects, then adds seats, storage, AI assists and extra project blocks. Annual billing is 20% cheaper on every paid plan. Storage can be topped up as a package on any paid plan without switching plans.",
+          "Organization is $185/month for 10 seats and 500 projects, then adds seats ($10/month each), storage, AI assists and extra project blocks. Institution is $399/month for 500 students and 50 lecturers, plus $99/month per extra 500 students; supervision is included. Standalone Supervision is $39/month for supervisors outside an institution. Annual billing charges ten months for twelve. Storage can be topped up as a package on any paid plan without switching plans.",
         ],
       },
       {
@@ -424,7 +424,7 @@ export const DOC_SECTIONS: DocSection[] = [
     blocks: [
       {
         paragraphs: [
-          "An organization is a shared workspace with its own billing, seats, storage and AI allowance. The plan starts at $97/month for 5 seats and 500 projects. The owner buys the plan, then adds members by QR code or 8-character code. Members cannot invite other members.",
+          "An organization is a shared workspace with its own billing, seats, storage and AI allowance. The plan starts at $185/month for 10 seats and 500 projects. The owner buys the plan, then adds members by QR code or 8-character code. Members cannot invite other members.",
           "Organization features come from the organization plan, not from each member's personal plan. A member on the free plan can still use project files and chat inside a paid organization project. Every standard feature available on Max is included, plus the organization console and allocation controls.",
         ],
       },

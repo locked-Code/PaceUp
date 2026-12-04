@@ -3,21 +3,28 @@
 import * as React from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { Building2, CreditCard, Crown, KeyRound, QrCode, ShieldCheck, UserRound, Users } from "lucide-react";
+import { Building2, CreditCard, Crown, Globe2, KeyRound, QrCode, ShieldCheck, UserRound, Users } from "lucide-react";
 import { toast } from "sonner";
 import type { OrganizationDashboard, OrgQuote } from "@/server/services/organizations";
 import type { OrganizationPricing } from "@/lib/types";
 import type { CheckoutQuote } from "@/server/services/billing";
-import { formatDate, formatMoney } from "@/lib/utils";
+import { formatDate, formatDateTime } from "@/lib/utils";
+import { useCurrency } from "@/lib/currency-context";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
 import { Alert } from "@/components/ui/alert";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { cn } from "@/lib/utils";
 import { RemovalDialog } from "@/components/app/removal-dialog";
+import { LogoPicker } from "@/components/app/logo-picker";
+import { WorldMap } from "@/components/app/world-map";
+import type { GeographySummary } from "@/lib/geography";
+import type { MentorshipOverview } from "@/server/services/mentorship";
+import { MentorshipPanel } from "@/components/app/mentorship-panel";
+import { InsightPanel } from "@/components/app/insight-panel";
 import {
   createOrganizationAction,
   joinOrganizationAction,
@@ -35,20 +42,22 @@ type Config = { seats: number; projects: number; storageGb: number; aiPerMonth: 
 
 const defaultConfig: Config = { seats: 5, projects: 500, storageGb: 5, aiPerMonth: 500 };
 
-function priceLabel(cents: number) {
-  return formatMoney(cents, "USD");
-}
-
 export function OrganizationView({
   dashboard,
   pricing,
   initialCode,
   userId,
+  geography,
+  selfCountry,
+  mentorship,
 }: {
   dashboard: OrganizationDashboard | null;
   pricing: OrganizationPricing | null;
   initialCode: string;
   userId: string;
+  geography?: GeographySummary | null;
+  selfCountry?: string | null;
+  mentorship?: MentorshipOverview | null;
 }) {
   if (!pricing) {
     return (
@@ -59,11 +68,21 @@ export function OrganizationView({
     );
   }
   if (!dashboard) return <CreateOrJoin pricing={pricing} initialCode={initialCode} />;
-  return <Dashboard dashboard={dashboard} initialCode={initialCode} userId={userId} />;
+  return (
+    <Dashboard
+      dashboard={dashboard}
+      initialCode={initialCode}
+      userId={userId}
+      geography={geography ?? null}
+      selfCountry={selfCountry ?? null}
+      mentorship={mentorship ?? { rows: [], canManage: false }}
+    />
+  );
 }
 
 function CreateOrJoin({ pricing, initialCode }: { pricing: OrganizationPricing; initialCode: string }) {
   const router = useRouter();
+  const { format } = useCurrency();
   const [tab, setTab] = React.useState<"create" | "join">(initialCode ? "join" : "create");
   const [name, setName] = React.useState("");
   const [config, setConfig] = React.useState<Config>(defaultConfig);
@@ -133,6 +152,10 @@ function CreateOrJoin({ pricing, initialCode }: { pricing: OrganizationPricing; 
       return;
     }
     toast.success(res.message);
+    if (res.message?.includes("Request sent")) {
+      setPreview(null);
+      return;
+    }
     router.refresh();
   }
 
@@ -185,7 +208,7 @@ function CreateOrJoin({ pricing, initialCode }: { pricing: OrganizationPricing; 
                 <div className="space-y-1">
                   <div className="flex justify-between font-semibold">
                     <span>Monthly base price</span>
-                    <span>{priceLabel(quote.monthlyCents)}</span>
+                    <span>{format(quote.monthlyCents)}</span>
                   </div>
                   {quote.discountPct > 0 && (
                     <p className="text-emerald-600 dark:text-emerald-400">{quote.discountPct}% volume discount applied</p>
@@ -193,7 +216,7 @@ function CreateOrJoin({ pricing, initialCode }: { pricing: OrganizationPricing; 
                   <p className="text-[11px] text-muted-foreground">
                     Included: {pricing.includedSeats} seats, {pricing.includedProjects} projects,{" "}
                     {Math.round(pricing.includedStorageMb / 1024)} GB, {pricing.includedAi} AI. The processing fee is added at
-                    checkout, and the minimum viable price for this configuration is {priceLabel(quote.floorCents)}.
+                    checkout, and the minimum viable price for this configuration is {format(quote.floorCents)}.
                   </p>
                   {quote.belowFloor && <p className="text-destructive">This configuration is below the minimum viable price.</p>}
                 </div>
@@ -270,18 +293,26 @@ function Dashboard({
   dashboard,
   initialCode,
   userId,
+  geography,
+  selfCountry,
+  mentorship,
 }: {
   dashboard: OrganizationDashboard;
   initialCode: string;
   userId: string;
+  geography: GeographySummary | null;
+  selfCountry: string | null;
+  mentorship: MentorshipOverview;
 }) {
   const router = useRouter();
-  const { org, isManager, members, subscription, seatsUsed } = dashboard;
+  const { format } = useCurrency();
+  const { org, isManager, members, subscription, seatsUsed, aiUsage, audit } = dashboard;
   const [busy, setBusy] = React.useState<string | null>(null);
   const [code, setCode] = React.useState<string | null>(null);
   const [qr, setQr] = React.useState<string | null>(null);
   const [labels, setLabels] = React.useState(org.labels ?? { member: "Member", supervisor: "Supervisor", teamLead: "Team lead", project: "Project" });
   const [domain, setDomain] = React.useState(org.verifiedDomain ?? "");
+  const [logo, setLogo] = React.useState<string | null>(org.logoDataUrl ?? null);
   const [config, setConfig] = React.useState<Config>({
     seats: org.seatLimit ?? 5,
     projects: org.projectsIncluded ?? 500,
@@ -321,6 +352,7 @@ function Dashboard({
       verifiedDomain: domain || null,
       matricules: org.matricules ?? [],
       labels,
+      logoDataUrl: logo,
     });
     setBusy(null);
     if (!res.ok) toast.error(res.error);
@@ -377,6 +409,10 @@ function Dashboard({
         <div>
           <p className="label-caps">Organization</p>
           <h1 className="mt-1 flex items-center gap-2 text-2xl font-semibold tracking-tight">
+            {org.logoDataUrl && (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img src={org.logoDataUrl} alt="" className="size-9 rounded-md border border-border object-cover" />
+            )}
             {org.name}
             <Badge variant={org.status === "active" ? "success" : org.status === "pending" ? "warning" : "destructive"}>
               {org.status ?? "pending"}
@@ -404,9 +440,24 @@ function Dashboard({
 
       {subscription && (
         <div className="grid gap-4 sm:grid-cols-3">
-          <MiniStat label="Billing" value={formatMoney(subscription.interval === "annual" ? (org.priceMonthlyCents ?? 0) * 12 * 0.8 : org.priceMonthlyCents ?? 0, "USD")} hint={`per ${subscription.interval === "annual" ? "year" : "month"}`} />
+          <MiniStat label="Billing" value={format(subscription.interval === "annual" ? (org.priceMonthlyCents ?? 0) * 12 * 0.8 : org.priceMonthlyCents ?? 0)} hint={`per ${subscription.interval === "annual" ? "year" : "month"}`} />
           <MiniStat label="Next renewal" value={formatDate(subscription.currentPeriodEnd, "MMM d, yyyy")} hint={subscription.cancelAtPeriodEnd ? "Cancels at period end" : "Renews unless cancelled"} />
           <MiniStat label="Plan" value="Organization" hint="Pay-as-you-go seats and limits" />
+        </div>
+      )}
+
+      {isManager && (
+        <div className="grid gap-4 sm:grid-cols-2">
+          <MiniStat
+            label="AI this month"
+            value={`${aiUsage.requests} ${aiUsage.requests === 1 ? "assist" : "assists"}`}
+            hint={`${format(aiUsage.costCents)} estimated provider cost since the 1st`}
+          />
+          <MiniStat
+            label="AI allowance"
+            value={`${org.aiPerMonth ?? 0} / month`}
+            hint="Shared by every member of this organization"
+          />
         </div>
       )}
 
@@ -415,6 +466,28 @@ function Dashboard({
           <KeyRound />
           <span>A join code was detected in the link. Use “Join with a code” if you are not yet a member of this organization.</span>
         </Alert>
+      )}
+
+      {isManager && geography && (
+        <Card>
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2 text-[14px]">
+              <Globe2 className="size-4" /> Where your team is
+            </CardTitle>
+            <CardDescription>
+              Country-level aggregates from member profiles, refreshed every minute. No addresses or individual
+              locations are shown.
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
+            <WorldMap
+              summary={geography}
+              height={340}
+              selfCountry={selfCountry}
+              emptyHint="Your members appear once they pick a country in settings."
+            />
+          </CardContent>
+        </Card>
       )}
 
       <Card>
@@ -507,7 +580,7 @@ function Dashboard({
               <div className="flex flex-wrap items-center gap-2">
                 <Button size="sm" variant="outline" onClick={estimate} loading={busy === "quote"}>Calculate</Button>
                 <Button size="sm" onClick={saveConfig} loading={busy === "config"}>Save configuration</Button>
-                {quote && <span className="text-[12px]">{priceLabel(quote.monthlyCents)} / month</span>}
+                {quote && <span className="text-[12px]">{format(quote.monthlyCents)} / month</span>}
               </div>
               <p className="text-[11px] text-muted-foreground">
                 Changes apply from the next billing period. The processing fee is added at checkout. Volume discounts:
@@ -521,6 +594,7 @@ function Dashboard({
               <CardTitle className="text-[14px]">Verification & labels</CardTitle>
             </CardHeader>
             <CardContent className="space-y-3">
+              {isManager && <LogoPicker value={logo} onChange={setLogo} label="Organization logo" />}
               <div className="space-y-1.5">
                 <Label htmlFor="verified-domain">Email domain</Label>
                 <Input id="verified-domain" value={domain} onChange={(event) => setDomain(event.target.value)} placeholder="company.com" />
@@ -546,6 +620,39 @@ function Dashboard({
             </CardContent>
           </Card>
         </div>
+      )}
+      {isManager && <InsightPanel kind="organization" title="AI organization insights (advisory)" />}
+      <MentorshipPanel
+        rows={mentorship.rows}
+        canManage={mentorship.canManage ?? isManager}
+        members={members.map((member) => ({ userId: member.userId, name: member.name }))}
+        currentUserId={userId}
+      />
+      {isManager && (
+        <Card>
+          <CardHeader>
+            <CardTitle className="text-sm">Owner audit log</CardTitle>
+            <CardDescription>
+              Sensitive actions by members of {org.name}. Recent 30 entries, newest first. Only owners and admins see this.
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
+            {audit.length === 0 ? (
+              <p className="text-[12px] text-muted-foreground">No audit entries yet.</p>
+            ) : (
+              <ul className="divide-y divide-border text-[12px]">
+                {audit.map((row) => (
+                  <li key={row.id} className="flex flex-wrap items-baseline justify-between gap-2 py-1.5">
+                    <span className="font-medium">{row.action}</span>
+                    <span className="text-muted-foreground">
+                      {row.actorEmail ?? "unknown"} · {formatDateTime(row.createdAt)}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </CardContent>
+        </Card>
       )}
       <RemovalDialog
         open={Boolean(removeTarget)}
@@ -610,6 +717,7 @@ function NumberField({
 
 function OrgCheckout({ orgId, monthlyCents }: { orgId: string; monthlyCents: number }) {
   const router = useRouter();
+  const { format } = useCurrency();
   const [method, setMethod] = React.useState("card");
   const [quote, setQuote] = React.useState<CheckoutQuote | null>(null);
   const [coupon, setCoupon] = React.useState("");
@@ -684,17 +792,17 @@ function OrgCheckout({ orgId, monthlyCents }: { orgId: string; monthlyCents: num
         </div>
         {quote && (
           <div className="space-y-1 rounded-md border border-border bg-muted/30 p-3 text-[12px]">
-            <div className="flex justify-between"><span>Monthly base</span><span>{formatMoney(quote.baseCents, "USD")}</span></div>
-            {quote.planDiscountCents > 0 && <div className="flex justify-between text-emerald-600"><span>Discount</span><span>−{formatMoney(quote.planDiscountCents, "USD")}</span></div>}
-            <div className="flex justify-between"><span>Processing fee ({quote.feePct}%)</span><span>{formatMoney(quote.feeCents, "USD")}</span></div>
-            <div className="flex justify-between border-t border-border pt-1 font-semibold"><span>Pay now</span><span>{formatMoney(quote.totalCents, "USD")}</span></div>
-            <p className="text-[10px] text-muted-foreground">Billed monthly. {formatMoney(quote.netCents, "USD")} applies to the plan; the fee is retained by the provider.</p>
+            <div className="flex justify-between"><span>Monthly base</span><span>{format(quote.baseCents)}</span></div>
+            {quote.planDiscountCents > 0 && <div className="flex justify-between text-emerald-600"><span>Discount</span><span>−{format(quote.planDiscountCents)}</span></div>}
+            <div className="flex justify-between"><span>Processing fee ({quote.feePct}%)</span><span>{format(quote.feeCents)}</span></div>
+            <div className="flex justify-between border-t border-border pt-1 font-semibold"><span>Pay now</span><span>{format(quote.totalCents)}</span></div>
+            <p className="text-[10px] text-muted-foreground">Billed monthly. {format(quote.netCents)} applies to the plan; the fee is retained by the provider.</p>
           </div>
         )}
         {error && <p role="alert" className="text-[12px] text-destructive">{error}</p>}
         <div className="flex flex-wrap items-center gap-2">
           <Button onClick={pay} loading={busy} disabled={!quote}>
-            <CreditCard /> Pay {quote ? formatMoney(quote.totalCents, "USD") : priceLabel(monthlyCents)}
+            <CreditCard /> Pay {quote ? format(quote.totalCents) : format(monthlyCents)}
           </Button>
           <Link href="/legal/billing" className="text-[11px] text-primary hover:underline">Billing policy</Link>
           <Link href="/legal/refunds" className="text-[11px] text-primary hover:underline">Refund policy</Link>

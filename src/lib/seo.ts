@@ -200,7 +200,7 @@ export function pricingProductSchema(plans: Plan[]): Record<string, unknown> {
     "@type": "Product",
     name: `${SITE_NAME} subscriptions`,
     description:
-      "PaceUp plans from a free tier with a 7-day trial to Pro, Premium, Max and Organization, billed monthly or annually in US dollars.",
+      "PaceUp plans from a free tier with a 7-day trial to Pro, Premium, Max, Organization, Institution and Supervision, billed monthly or annually in US dollars.",
     brand: { "@type": "Brand", name: SITE_NAME },
     url: absoluteUrl("/pricing"),
     offers: paidPlanOffers(plans),

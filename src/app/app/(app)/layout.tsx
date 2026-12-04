@@ -10,8 +10,11 @@ import { getAdminAccess } from "@/server/admin-access";
 import { getFxSnapshot } from "@/server/services/fx";
 import { geminiConfigured } from "@/server/services/ai";
 import { getPlatformSettings } from "@/server/services/admin";
+import { getUnreadMessageSummary } from "@/server/services/messaging";
 import { CURRENCY_STORAGE_KEY, CurrencyProvider } from "@/lib/currency-context";
-import { DEFAULT_CURRENCY, isSupportedCurrency } from "@/lib/currency";
+import { LOCALE_COOKIE, normalizeLocale } from "@/lib/i18n";
+import { LocaleProvider } from "@/components/providers/locale-provider";
+import { DEFAULT_CURRENCY, currencyForCountry, isSupportedCurrency } from "@/lib/currency";
 
 export const metadata: Metadata = {
   robots: { index: false, follow: false },
@@ -21,7 +24,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   const user = await requireUser();
   if (!user.onboardingComplete) redirect("/onboarding");
 
-  const [unread, ctx, , access, fx, cookieStore, platform] = await Promise.all([
+  const [unread, ctx, , access, fx, cookieStore, platform, messageSummary] = await Promise.all([
     unreadNotificationCount(user.id),
     getEntitlements(user),
     runBillingMaintenance(user.id),
@@ -29,13 +32,19 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     getFxSnapshot(),
     cookies(),
     getPlatformSettings(),
+    getUnreadMessageSummary(user),
   ]);
   const cookieCurrency = cookieStore.get(CURRENCY_STORAGE_KEY)?.value;
   const initialCurrency =
-    cookieCurrency && isSupportedCurrency(cookieCurrency) ? cookieCurrency : DEFAULT_CURRENCY;
+    cookieCurrency && isSupportedCurrency(cookieCurrency)
+      ? cookieCurrency
+      : currencyForCountry(user.country) ?? DEFAULT_CURRENCY;
+
+  const locale = normalizeLocale(cookieStore.get(LOCALE_COOKIE)?.value);
 
   return (
     <CurrencyProvider initial={fx} initialCurrency={initialCurrency}>
+      <LocaleProvider initial={locale}>
       <AppShell
         user={{
           id: user.id,
@@ -43,11 +52,14 @@ export default async function AppLayout({ children }: { children: React.ReactNod
           email: user.email,
           avatarUrl: user.avatarUrl,
           role: user.role,
-          planName: ctx.org ? "Organization" : ctx.plan.name,
+          planName: ctx.org?.plan === "institution" ? "Institution" : ctx.org ? "Organization" : ctx.plan.name,
           orgId: user.orgId ?? null,
+          institution: ctx.org?.plan === "institution",
+          supervision: ctx.plan.entitlements.supervision,
           adminArea: access.superAdmin || Boolean(access.grant),
         }}
         unread={unread}
+        messageUnread={messageSummary.total}
         hasPasscode={Boolean(user.passcodeHash)}
         passcodeScopes={user.passcodeScopes?.length ? user.passcodeScopes : ["app"]}
         passcodeRequired
@@ -62,6 +74,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       >
         {children}
       </AppShell>
+      </LocaleProvider>
     </CurrencyProvider>
   );
 }

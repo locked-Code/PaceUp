@@ -1,8 +1,8 @@
 import { getStore } from "@/lib/db";
 import { AppError } from "@/lib/errors";
-import { getAiFeature } from "@/lib/ai";
+import { getAiFeature, type AiFeature } from "@/lib/ai";
 import { estimateAiCostCents, DEFAULT_COST_ASSUMPTIONS } from "@/lib/pricing";
-import type { AiUsage, Batch, Phase, PlatformSettings, Task, User } from "@/lib/types";
+import type { AiUsage, Batch, CostAssumptions, Phase, PlatformSettings, Task, User } from "@/lib/types";
 import { getEntitlements, assertAiQuota } from "@/server/entitlements";
 import { requireProjectAccess } from "@/server/access";
 import { checkRateLimit } from "@/lib/rate-limit";
@@ -22,6 +22,22 @@ const INSTRUCTIONS: Record<string, string> = {
     "Propose a phase and batch structure (2–6 phases, 1–4 batches each) with a one-line goal per batch. Explain the ordering briefly.",
   task_breakdown:
     "Break the described work into concrete tasks with title, expected outcome, and rough estimate in hours. Group by batch where useful.",
+  exam_questions:
+    "Draft exam questions from the lecturer's brief. Return ONLY minified JSON (no fences, no commentary) shaped as {\"questions\":[{\"kind\":\"mcq\"|\"structured\",\"prompt\":string,\"options\":string[],\"correctIndex\":number|null,\"points\":number}]}. MCQ questions must have exactly 4 plausible options and a correctIndex 0–3. Structured questions use an empty options array and null correctIndex. 1–5 points each. Do not include personal data or trick questions. These drafts require lecturer review and are never auto-published or auto-graded for structured answers.",
+  admin_briefing:
+    "You are a read-only platform operations analyst for the super-admin. Using only the aggregate metrics provided, write a brief with platform health, revenue and AI cost observations, and 3 next actions. Never speculate about individual people, never invent numbers, and never propose actions that suspend or penalize anyone automatically. Under 250 words, plain text.",
+  org_insights:
+    "You are a read-only organizational analyst. Using only the metrics provided, write a short advisory brief: 3 strengths, 3 risks, 3 concrete next actions. Do not name, rank or score individual people, and do not recommend discipline or automatic decisions. Make clear that a human must review everything. Under 280 words, plain text with short headings.",
+  institution_insights:
+    "You are a read-only academic operations analyst. Using only the metrics provided, write a short advisory brief: cohort engagement, supervision coverage, and 3 next actions. Never suggest penalizing a student based on AI output and never infer individual misconduct. Under 280 words, plain text.",
+  supervision_insights:
+    "You are a read-only supervision analyst. Using only the metrics provided, summarise supervision coverage, meeting cadence and follow-ups in 3 strengths, 3 risks and 3 next actions. Do not name or rank individuals. Under 280 words.",
+  project_proposal:
+    "Review the whole project context and propose 5–12 concrete, assignable tasks that would move the work forward. Return ONLY minified JSON (no markdown fences, no commentary) shaped as {\"summary\":string,\"tasks\":[{\"title\":string,\"description\":string,\"priority\":\"low\"|\"medium\"|\"high\"|\"critical\",\"estimateHours\":number,\"acceptanceCriteria\":[string]}]}. Titles under 120 characters, descriptions under 400 characters, 1–4 acceptance criteria each. Base everything on the provided context; do not invent people, budgets or deadlines. These are proposals for a person to review and confirm, never automatic changes.",
+  canvas_diagram:
+    "Design a diagram that complements the existing board. Return ONLY minified JSON (no markdown fences, no commentary) shaped as {\"summary\":string,\"nodes\":[{\"key\":string,\"label\":string,\"detail\"?:string,\"shape\":\"box\"|\"circle\"|\"diamond\"|\"note\"|\"actor\"|\"usecase\"|\"class\"|\"component\"|\"database\",\"layer\"?:0|1|2}],\"edges\":[{\"from\":string,\"to\":string,\"label\"?:string,\"kind\"?:\"association\"|\"inheritance\"|\"dependency\"|\"aggregation\"}]}. Use 3-14 nodes, unique keys, and only reference keys you defined. Base everything on the provided project context; do not invent people or metrics.",
+  project_overview:
+    "Write a polished project overview of 90–160 words from the user's brief: purpose, who it serves, what will be delivered and how success will look. Plain prose, no headings, no invented facts. Return only the overview text.",
   acceptance_criteria:
     "Write 4–8 testable acceptance criteria for the described task, in 'Given/When/Then' or checklist form.",
   scope_statement:
@@ -44,6 +60,12 @@ const INSTRUCTIONS: Record<string, string> = {
     "Turn the raw notes into: decisions, action items with owners (only owners named in the notes), and open questions.",
   message_polish:
     "Rewrite the draft message to be clear, respectful and concise. Keep the meaning; remove blame language. Return only the rewritten message plus one optional shorter variant.",
+  invite_letter:
+    "Write a short invitation (120–180 words) for the institution described in the input. Include the join code, the expiry date and the link exactly as provided. Use a warm, professional tone, one short greeting, one paragraph and a closing. Plain text only — no headings, no markdown, no invented deadlines or facts.",
+  notebook_draft:
+    "Draft notebook notes for the situation described in the input. Use a short title line, 3–6 short sections with plain headings (write headings as their own line ending with a colon), and bullet lists using '-'. Include concrete next steps. 150–400 words. Plain text only: no markdown symbols other than dashes and colons, no invented facts.",
+  notebook_improve:
+    "Reorganise the notes in the input so they are easier to read: clear headings as their own line ending with a colon, tight bullets using '-', grouped related points. Keep every fact and do not add anything new. Plain text only, no markdown symbols other than dashes and colons.",
   retrospective:
     "Generate 8–10 retrospective prompts tailored to this project's stage, covering what worked, what didn't, and experiments to try.",
   portfolio_bio:
@@ -63,6 +85,23 @@ export interface AiResult {
   inputTokens: number;
   outputTokens: number;
   costCents: number;
+}
+
+export interface AiHistoryTurn {
+  role: "user" | "assistant";
+  text: string;
+}
+
+export interface PreparedAiRequest {
+  feature: AiFeature;
+  models: string[];
+  apiKey: string;
+  requestBody: {
+    systemInstruction: { parts: { text: string }[] };
+    contents: { role: "user" | "model"; parts: { text: string }[] }[];
+    generationConfig: { temperature: number; maxOutputTokens: number };
+  };
+  assumptions: CostAssumptions;
 }
 
 interface GeminiResponse {
@@ -114,11 +153,37 @@ async function buildProjectContext(projectId: string, user: User): Promise<strin
     .join("\n");
 }
 
-export async function runAiAssist(
+export async function logAiUsage(entry: {
+  userId: string;
+  feature: string;
+  model: string;
+  inputTokens: number;
+  outputTokens: number;
+  costCents: number;
+  ok: boolean;
+}): Promise<void> {
+  const now = new Date().toISOString();
+  await getStore()
+    .collection<AiUsage>("ai_usage")
+    .insert({
+      id: crypto.randomUUID(),
+      userId: entry.userId,
+      feature: entry.feature,
+      model: entry.model,
+      inputTokens: entry.inputTokens,
+      outputTokens: entry.outputTokens,
+      costCents: entry.costCents,
+      ok: entry.ok,
+      createdAt: now,
+      updatedAt: now,
+    });
+}
+
+export async function prepareAiAssist(
   user: User,
   featureId: string,
-  input: { projectId?: string; prompt?: string }
-): Promise<AiResult> {
+  input: { projectId?: string; prompt?: string; history?: AiHistoryTurn[] }
+): Promise<PreparedAiRequest> {
   const feature = getAiFeature(featureId);
   if (!feature) throw new AppError("Unknown AI feature.", { status: 404 });
 
@@ -157,30 +222,52 @@ export async function runAiAssist(
     .filter(Boolean)
     .join("\n\n");
 
+  const history = (input.history ?? [])
+    .slice(-8)
+    .map((turn) => ({
+      role: turn.role === "assistant" ? ("model" as const) : ("user" as const),
+      parts: [{ text: String(turn.text ?? "").slice(0, 3000) }],
+    }))
+    .filter((turn) => turn.parts[0].text.trim().length > 0);
+
   const models = (process.env.GEMINI_MODEL ?? "gemini-3.8-flash,gemini-flash-lite-latest")
     .split(",")
     .map((entry) => entry.trim())
     .filter(Boolean);
-  const apiKey = process.env.GEMINI_API_KEY;
-  const requestBody = {
-    systemInstruction: { parts: [{ text: SYSTEM_PROMPT }] },
-    contents: [{ role: "user", parts: [{ text: userText }] }],
-    generationConfig: { temperature: 0.5, maxOutputTokens: 1600 },
+
+  return {
+    feature,
+    models,
+    apiKey: process.env.GEMINI_API_KEY!,
+    requestBody: {
+      systemInstruction: { parts: [{ text: SYSTEM_PROMPT }] },
+      contents: [...history, { role: "user", parts: [{ text: userText }] }],
+      generationConfig: { temperature: 0.5, maxOutputTokens: 1600 },
+    },
+    assumptions: settings?.costAssumptions ?? DEFAULT_COST_ASSUMPTIONS,
   };
+}
+
+export async function runAiAssist(
+  user: User,
+  featureId: string,
+  input: { projectId?: string; prompt?: string }
+): Promise<AiResult> {
+  const prepared = await prepareAiAssist(user, featureId, input);
 
   // Fall back to the next model when the preferred one is overloaded or retired.
   let res: Response | null = null;
   let body: GeminiResponse | null = null;
-  let model = models[0];
-  search: for (const candidate of models) {
+  let model = prepared.models[0];
+  search: for (const candidate of prepared.models) {
     model = candidate;
     for (let attempt = 0; attempt < 2; attempt += 1) {
       res = await fetch(
         `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(candidate)}:generateContent`,
         {
           method: "POST",
-          headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey! },
-          body: JSON.stringify(requestBody),
+          headers: { "Content-Type": "application/json", "x-goog-api-key": prepared.apiKey },
+          body: JSON.stringify(prepared.requestBody),
           cache: "no-store",
         }
       );
@@ -193,21 +280,16 @@ export async function runAiAssist(
       break;
     }
   }
-  const db = getStore();
-  const now = new Date().toISOString();
 
   if (!res || !res.ok || !body) {
-    await db.collection<AiUsage>("ai_usage").insert({
-      id: crypto.randomUUID(),
+    await logAiUsage({
       userId: user.id,
-      feature: feature.id,
+      feature: prepared.feature.id,
       model,
       inputTokens: 0,
       outputTokens: 0,
       costCents: 0,
       ok: false,
-      createdAt: now,
-      updatedAt: now,
     });
     throw new AppError(body?.error?.message ?? "The AI service is unavailable right now.", { status: 502 });
   }
@@ -218,22 +300,18 @@ export async function runAiAssist(
     .trim();
   const inputTokens = body.usageMetadata?.promptTokenCount ?? 0;
   const outputTokens = body.usageMetadata?.candidatesTokenCount ?? 0;
-  const assumptions = settings?.costAssumptions ?? DEFAULT_COST_ASSUMPTIONS;
-  const costCents = estimateAiCostCents(inputTokens, outputTokens, assumptions);
+  const costCents = estimateAiCostCents(inputTokens, outputTokens, prepared.assumptions);
 
-  await db.collection<AiUsage>("ai_usage").insert({
-    id: crypto.randomUUID(),
+  await logAiUsage({
     userId: user.id,
-    feature: feature.id,
+    feature: prepared.feature.id,
     model,
     inputTokens,
     outputTokens,
     costCents,
     ok: Boolean(text),
-    createdAt: now,
-    updatedAt: now,
   });
 
   if (!text) throw new AppError("The AI returned an empty response. Try again with more context.", { status: 502 });
-  return { feature: feature.id, text, model, inputTokens, outputTokens, costCents };
+  return { feature: prepared.feature.id, text, model, inputTokens, outputTokens, costCents };
 }

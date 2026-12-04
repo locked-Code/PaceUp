@@ -1,9 +1,9 @@
 import { getStore } from "@/lib/db";
-import type { Plan, PlatformSettings, SiteContent, StoragePackage } from "@/lib/types";
+import type { AddonDefinition, Plan, PlatformSettings, SiteContent, StoragePackage } from "@/lib/types";
 import { DEFAULT_COST_ASSUMPTIONS, DEFAULT_TARGET_MARGIN_PCT, annualFromMonthly, estimatedMonthlyCostCents, recommendedPriceCents } from "@/lib/pricing";
 import { nowIso } from "@/lib/utils";
 
-const PLAN_SEED_VERSION = 4;
+const PLAN_SEED_VERSION = 7;
 const globalKey = "__paceupBootstrapV1";
 
 interface BootstrapState {
@@ -89,20 +89,34 @@ async function insertDefaults(): Promise<void> {
     qrJoin: true,
     adsFree: false,
     messaging: false,
+    institution: false,
+    supervision: false,
+    bulkInvites: false,
+    cohorts: false,
+    autoGroup: false,
+    badgeLocks: false,
+    financeDashboard: false,
+    notebook: false,
   };
 
   const organizationPricing = {
-    baseMonthlyCents: 9700,
-    includedSeats: 5,
+    baseMonthlyCents: 18500,
+    includedSeats: 10,
     includedProjects: 500,
     includedStorageMb: 5120,
-    includedAi: 500,
-    perSeatCents: 1500,
+    includedAi: 1500,
+    perSeatCents: 1000,
     per500ProjectsCents: 500,
     perGbCents: 40,
     per1000AiCents: 700,
     volumeDiscount10SeatsPct: 10,
     volumeDiscount25SeatsPct: 20,
+    minimumGrossMarginPct: 40,
+  };
+
+  const institutionPricing = {
+    studentBlockSize: 500,
+    perStudentBlockCents: 9900,
     minimumGrossMarginPct: 40,
   };
 
@@ -148,7 +162,7 @@ async function insertDefaults(): Promise<void> {
       name: "Pro",
       description: "For freelancers and small teams who need delivery structure and files.",
       priceMonthlyCents: 1300,
-      priceAnnualCents: annualFromMonthly(1300, 20),
+      priceAnnualCents: annualFromMonthly(1300),
       currency: "USD",
       trialDays: 0,
       entitlements: {
@@ -161,6 +175,8 @@ async function insertDefaults(): Promise<void> {
         teamPortfolio: true,
         subteams: true,
         assistants: true,
+        orgChart: false,
+        canvas: true,
         adsFree: true,
         messaging: true,
       },
@@ -177,7 +193,7 @@ async function insertDefaults(): Promise<void> {
         "100 MB media storage",
         "Project chat and image sharing",
         "5 sub-teams per project",
-        "Gantt timeline and advanced dependencies",
+        "Gantt timeline and planning canvas",
         "300 AI assists per month",
       ],
       active: true,
@@ -195,7 +211,7 @@ async function insertDefaults(): Promise<void> {
       name: "Premium",
       description: "Advanced analytics, the planning canvas and room for bigger teams.",
       priceMonthlyCents: 2700,
-      priceAnnualCents: annualFromMonthly(2700, 20),
+      priceAnnualCents: annualFromMonthly(2700),
       currency: "USD",
       trialDays: 0,
       entitlements: {
@@ -245,7 +261,7 @@ async function insertDefaults(): Promise<void> {
       name: "Max",
       description: "Workload insight, nested org chart and priority support for larger teams.",
       priceMonthlyCents: 5800,
-      priceAnnualCents: annualFromMonthly(5800, 20),
+      priceAnnualCents: annualFromMonthly(5800),
       currency: "USD",
       trialDays: 0,
       entitlements: {
@@ -294,8 +310,8 @@ async function insertDefaults(): Promise<void> {
       slug: "crown",
       name: "Organization",
       description: "Per-seat organization workspace with configurable storage, AI and projects.",
-      priceMonthlyCents: 9700,
-      priceAnnualCents: annualFromMonthly(9700, 20),
+      priceMonthlyCents: 18500,
+      priceAnnualCents: annualFromMonthly(18500),
       currency: "USD",
       trialDays: 0,
       entitlements: {
@@ -319,17 +335,17 @@ async function insertDefaults(): Promise<void> {
         projects: 500,
         membersPerProject: 100,
         tasksPerProject: 100_000,
-        aiRequestsPerMonth: 2_000,
-        storageMb: 10_240,
+        aiRequestsPerMonth: 1_500,
+        storageMb: 5120,
         teamsPerProject: 50,
       },
       features: [
-        "5 seats · 500 projects included",
-        "Configurable storage, AI and seats",
-        "Organization console and supervision",
+        "10 seats included · $10 per extra seat · $185/month",
+        "500 projects · 5 GB shared storage",
+        "Organization console and configurable roles",
         "QR or code-only membership",
         "10% off at 10 seats · 20% off at 25 seats",
-        "Priority support",
+        "1,500 AI assists per month · priority support",
       ],
       active: true,
       order: 5,
@@ -337,6 +353,122 @@ async function insertDefaults(): Promise<void> {
       kind: "organization",
       seedVersion: PLAN_SEED_VERSION,
       organizationPricing,
+      institutionPricing: null,
+      createdAt: now,
+      updatedAt: now,
+    },
+    {
+      id: "plan_institution",
+      slug: "institution",
+      name: "Institution",
+      description: "Cohort delivery for universities and colleges: levels, departments, bulk invites and supervision.",
+      priceMonthlyCents: 39900,
+      priceAnnualCents: annualFromMonthly(39900),
+      currency: "USD",
+      trialDays: 0,
+      entitlements: {
+        ...baseEntitlements,
+        gantt: true,
+        advancedDependencies: true,
+        polls: true,
+        advancedAnalytics: true,
+        exports: true,
+        customBranding: true,
+        prioritySupport: true,
+        teamPortfolio: true,
+        subteams: true,
+        assistants: true,
+        orgChart: true,
+        canvas: true,
+        adsFree: true,
+        messaging: true,
+        institution: true,
+        supervision: true,
+        bulkInvites: true,
+        cohorts: true,
+        autoGroup: true,
+        badgeLocks: true,
+        financeDashboard: true,
+      },
+      limits: {
+        projects: 500,
+        membersPerProject: 500,
+        tasksPerProject: 200_000,
+        aiRequestsPerMonth: 5_000,
+        storageMb: 51_200,
+        teamsPerProject: 100,
+        students: 500,
+        lecturers: 50,
+        supervisees: 500,
+      },
+      features: [
+        "500 students · 50 lecturers included",
+        "Levels, departments, classes and cohorts",
+        "Bulk email + QR invites with OTP",
+        "Auto-grouping with lecturer team leads",
+        "Supervision included (no separate plan)",
+        "50 GB storage · 5,000 AI assists per month",
+        "+$99/mo per extra 500 students",
+      ],
+      active: true,
+      order: 6,
+      isPremium: true,
+      kind: "institution",
+      seedVersion: PLAN_SEED_VERSION,
+      organizationPricing: null,
+      institutionPricing,
+      createdAt: now,
+      updatedAt: now,
+    },
+    {
+      id: "plan_supervision",
+      slug: "supervision",
+      name: "Supervision",
+      description: "Standalone supervision for academics and consultants working outside an institution.",
+      priceMonthlyCents: 3900,
+      priceAnnualCents: annualFromMonthly(3900),
+      currency: "USD",
+      trialDays: 0,
+      entitlements: {
+        ...baseEntitlements,
+        gantt: true,
+        advancedDependencies: true,
+        polls: true,
+        advancedAnalytics: true,
+        exports: true,
+        customBranding: true,
+        teamPortfolio: true,
+        assistants: true,
+        canvas: true,
+        adsFree: true,
+        messaging: true,
+        supervision: true,
+        badgeLocks: true,
+      },
+      limits: {
+        projects: 20,
+        membersPerProject: 20,
+        tasksPerProject: 20_000,
+        aiRequestsPerMonth: 300,
+        storageMb: 512,
+        teamsPerProject: 5,
+        supervisees: 10,
+      },
+      features: [
+        "Up to 10 supervisees",
+        "20 projects · 512 MB storage",
+        "Supervision milestones, badges and review",
+        "Planning canvas and exports",
+        "300 AI assists per month",
+        "Institutions get this included in their plan",
+      ],
+      active: true,
+      order: 7,
+      isPremium: true,
+      kind: "supervision",
+      seedVersion: PLAN_SEED_VERSION,
+      organizationPricing: null,
+      institutionPricing: null,
       createdAt: now,
       updatedAt: now,
     },
@@ -361,6 +493,7 @@ async function insertDefaults(): Promise<void> {
         kind: seed.kind,
         seedVersion: PLAN_SEED_VERSION,
         organizationPricing: seed.organizationPricing,
+        institutionPricing: seed.institutionPricing ?? null,
         updatedAt: now,
       });
       continue;
@@ -411,7 +544,7 @@ async function insertDefaults(): Promise<void> {
         description,
         capacityMb,
         monthlyPriceCents: price,
-        annualPriceCents: price ? annualFromMonthly(price, 20) : 0,
+        annualPriceCents: price ? annualFromMonthly(price) : 0,
         additionalCapacityMb: Math.max(0, capacityMb),
         additionalPriceCents: price ? Math.round(price * 0.9) : 0,
         targetMarginPct: DEFAULT_TARGET_MARGIN_PCT,
@@ -436,6 +569,36 @@ async function insertDefaults(): Promise<void> {
   const staleFree = await packages.find({ where: { slug: "free" }, limit: 1 });
   if (staleFree[0] && staleFree[0].active) {
     await packages.update(staleFree[0].id, { active: false, capacityMb: 0, updatedAt: nowIso() });
+  }
+
+  const addons = db.collection<AddonDefinition>("addons");
+  const addonSeeds: AddonDefinition[] = [
+    {
+      id: "addon_notebook",
+      slug: "notebook",
+      name: "Notebook",
+      description: "A rich-text notebook with images, tables, Word/PDF export, dictation and AI drafting — attached to any project, phase, batch or task.",
+      monthlyCents: 900,
+      annualCents: annualFromMonthly(900),
+      currency: "USD",
+      entitlement: "notebook",
+      audience: "both",
+      features: [
+        "Rich text, tables, images and links",
+        "Attach notes to projects, phases, batches or tasks",
+        "AI drafts and tidy-up",
+        "Live dictation",
+        "Word and PDF export",
+      ],
+      active: true,
+      order: 1,
+      createdAt: now,
+      updatedAt: now,
+    },
+  ];
+  for (const seed of addonSeeds) {
+    const existing = (await addons.find({ where: { slug: seed.slug }, limit: 1 }))[0];
+    if (!existing) await addons.insert(seed);
   }
 
   const content = db.collection<SiteContent>("site_content");

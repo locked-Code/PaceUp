@@ -22,7 +22,7 @@ import {
 
 const intervalSchema = z.enum(["monthly", "annual"]);
 const methodSchema = z.enum(["card", "mobile_money", "bank_transfer", "ussd"]);
-const kindSchema = z.enum(["subscription", "storage", "organization"]);
+const kindSchema = z.enum(["subscription", "storage", "organization", "addon"]);
 
 async function requireBillingPasscode(user: User): Promise<void> {
   if (!user.passcodeHash) return;
@@ -47,7 +47,7 @@ const quoteInput = z.object({
 });
 
 export async function quoteCheckoutAction(input: {
-  kind: "subscription" | "storage" | "organization";
+  kind: "subscription" | "storage" | "organization" | "addon";
   targetId: string;
   interval: string;
   method: string;
@@ -111,6 +111,31 @@ export async function startStorageCheckoutAction(
     const result = await startCheckout(user, {
       kind: "storage",
       targetId: parsed.packageId,
+      interval: parsed.interval as BillingInterval,
+      method: parsed.method,
+      couponCode: parsed.couponCode,
+    });
+    revalidatePath("/app/billing");
+    return ok(result, "Checkout ready. Complete the payment with the provider.");
+  });
+}
+
+export async function startAddonCheckoutAction(
+  addonId: string,
+  interval: string,
+  method: string,
+  couponCode?: string | null
+): Promise<ActionResult<{ paymentId: string; checkoutUrl: string; provider: PaymentProviderName }>> {
+  return runAction(async () => {
+    const user = await requireUser();
+    const parsed = parseWithFields(
+      z.object({ addonId: z.string().min(1), interval: intervalSchema, method: methodSchema, couponCode: z.string().trim().max(40).optional().nullable() }),
+      { addonId, interval, method, couponCode: couponCode || null }
+    );
+    await requireBillingPasscode(user);
+    const result = await startCheckout(user, {
+      kind: "addon",
+      targetId: parsed.addonId,
       interval: parsed.interval as BillingInterval,
       method: parsed.method,
       couponCode: parsed.couponCode,

@@ -3,7 +3,7 @@
 import * as React from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ImagePlus, Plus, Trash2, TriangleAlert, X } from "lucide-react";
+import { ImagePlus, Plus, Sparkles, Trash2, TriangleAlert, X } from "lucide-react";
 import { toast } from "sonner";
 import type { Project } from "@/lib/types";
 import { PROJECT_ACCENTS } from "@/lib/accents";
@@ -17,7 +17,9 @@ import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/controls";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { createProjectAction, updateProjectAction } from "@/server/actions/projects";
+import { runAiAction } from "@/server/actions/ai";
 import { UPGRADE_CTA, ctaForCode, notifyError } from "@/lib/notify-client";
+import { useCurrency } from "@/lib/currency-context";
 import type { Methodology } from "@/lib/types";
 
 interface FormState {
@@ -200,10 +202,14 @@ export function ProjectForm({
   defaultTimezone: string;
 }) {
   const router = useRouter();
+  const { currency: viewerCurrency } = useCurrency();
   const [saving, setSaving] = React.useState(false);
   const [formError, setFormError] = React.useState<string | null>(null);
   const [formCode, setFormCode] = React.useState<string | undefined>();
   const [fieldErrors, setFieldErrors] = React.useState<Record<string, string[]>>({});
+  const [aiOpen, setAiOpen] = React.useState(false);
+  const [aiPrompt, setAiPrompt] = React.useState("");
+  const [aiBusy, setAiBusy] = React.useState(false);
 
   const today = new Date().toISOString().slice(0, 10);
   const inNinety = new Date(Date.now() + 90 * 86_400_000).toISOString().slice(0, 10);
@@ -221,7 +227,7 @@ export function ProjectForm({
     endTime: toTimeInput(project?.endDate) || "23:59",
     timezone: project?.timezone ?? defaultTimezone,
     budget: project?.budgetCents ? String(project.budgetCents / 100) : "",
-    currency: project?.currency ?? "USD",
+    currency: project?.currency ?? viewerCurrency,
     accentColor: project?.accentColor ?? PROJECT_ACCENTS[0],
     logoDataUrl: project?.logoDataUrl ?? null,
     methodology: project?.methodology ?? "hybrid",
@@ -239,6 +245,25 @@ export function ProjectForm({
 
   function set<K extends keyof FormState>(key: K, value: FormState[K]) {
     setState((prev) => ({ ...prev, [key]: value }));
+  }
+
+  async function draftOverview() {
+    if (aiPrompt.trim().length < 10) {
+      toast.error("Describe the project in a sentence first.");
+      return;
+    }
+    setAiBusy(true);
+    const result = await runAiAction("project_overview", {
+      prompt: `${state.title ? `Title: ${state.title}. ` : ""}${aiPrompt.trim()}`,
+    });
+    setAiBusy(false);
+    if (!result.ok || !result.data) {
+      toast.error(result.ok ? "The assistant returned nothing." : result.error);
+      return;
+    }
+    set("description", result.data.text.slice(0, 4000));
+    setAiOpen(false);
+    toast.success("Overview drafted — edit it before saving.");
   }
 
   function applyPreset(label: string) {
@@ -352,6 +377,41 @@ export function ProjectForm({
               maxLength={4000}
               aria-invalid={Boolean(err("description"))}
             />
+            <div className="mt-2 space-y-2">
+              {!aiOpen ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAiPrompt(state.title ? `Project: ${state.title}. ` : "");
+                    setAiOpen(true);
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-[4px] border border-border px-2 py-1 text-[11px] font-medium text-muted-foreground hover:bg-muted hover:text-foreground"
+                >
+                  <Sparkles className="size-3.5" /> Draft with AI
+                </button>
+              ) : (
+                <div className="space-y-2 rounded-[6px] border border-primary/30 bg-primary/[0.04] p-2.5">
+                  <p className="text-[11px] text-muted-foreground">
+                    Describe the project in a sentence or two. The draft fills this field; you can edit everything.
+                  </p>
+                  <Textarea
+                    value={aiPrompt}
+                    onChange={(event) => setAiPrompt(event.target.value)}
+                    rows={2}
+                    maxLength={1500}
+                    placeholder="e.g. A campus marketplace app where students buy and sell textbooks safely"
+                  />
+                  <div className="flex justify-end gap-2">
+                    <Button type="button" size="sm" variant="outline" onClick={() => setAiOpen(false)} disabled={aiBusy}>
+                      Cancel
+                    </Button>
+                    <Button type="button" size="sm" onClick={draftOverview} loading={aiBusy} disabled={aiBusy}>
+                      <Sparkles /> Write overview
+                    </Button>
+                  </div>
+                </div>
+              )}
+            </div>
           </Field>
           <Field label="Category" error={err("category")}>
             <Select value={state.category} onValueChange={(v) => set("category", v)}>

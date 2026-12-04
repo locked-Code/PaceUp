@@ -20,7 +20,8 @@ export type Capability =
   | "resource.upload"
   | "poll.manage"
   | "poll.vote"
-  | "recommendation.create";
+  | "recommendation.create"
+  | "notebook.edit";
 
 const ALL: Capability[] = [
   "project.view",
@@ -43,6 +44,7 @@ const ALL: Capability[] = [
   "poll.manage",
   "poll.vote",
   "recommendation.create",
+  "notebook.edit",
 ];
 
 const ROLE_CAPABILITIES: Record<ProjectRole, Capability[]> = {
@@ -63,6 +65,7 @@ const ROLE_CAPABILITIES: Record<ProjectRole, Capability[]> = {
     "poll.manage",
     "poll.vote",
     "recommendation.create",
+    "notebook.edit",
   ],
   reviewer: [
     "project.view",
@@ -74,8 +77,18 @@ const ROLE_CAPABILITIES: Record<ProjectRole, Capability[]> = {
     "resource.upload",
     "poll.vote",
     "recommendation.create",
+    "notebook.edit",
   ],
-  contributor: ["project.view", "members.view", "task.edit", "chat.post", "resource.upload", "poll.vote", "recommendation.create"],
+  contributor: [
+    "project.view",
+    "members.view",
+    "task.edit",
+    "chat.post",
+    "resource.upload",
+    "poll.vote",
+    "recommendation.create",
+    "notebook.edit",
+  ],
   viewer: ["project.view", "members.view", "poll.vote"],
 };
 

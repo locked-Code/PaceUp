@@ -36,6 +36,13 @@ const ENTITLEMENT_ROWS: { key: keyof import("@/lib/types").PlanEntitlements; lab
   { key: "assistants", label: "Time-bound assistant delegation" },
   { key: "orgChart", label: "Team org-chart view" },
   { key: "canvas", label: "Collaborative planning canvas" },
+  { key: "institution", label: "Institution console (levels & departments)" },
+  { key: "cohorts", label: "Cohorts, classes and bulk enrolment" },
+  { key: "bulkInvites", label: "Bulk email + QR invites with OTP" },
+  { key: "autoGroup", label: "Random group generation with team leads" },
+  { key: "badgeLocks", label: "Time-locked badges and milestones" },
+  { key: "supervision", label: "Supervision milestones and review" },
+  { key: "financeDashboard", label: "Owner finance dashboard (spend, revenue, profit)" },
   { key: "customBranding", label: "Custom branding" },
   { key: "prioritySupport", label: "Priority support" },
   { key: "adsFree", label: "No sponsor cards / ads" },
@@ -81,10 +88,10 @@ export default async function PricingPage() {
       </div>
 
       <section className="section-shell pb-14">
-        <h2 className="text-xl font-semibold tracking-tight">Five tiers, cumulative</h2>
+        <h2 className="text-xl font-semibold tracking-tight">Every plan, side by side</h2>
         <p className="mt-1 text-[13px] text-muted-foreground">
-          Each tier includes everything below it. Prices come from the platform pricing manager, never hardcoded.
-        </p>
+          Standard, organization, institution and supervision plans. Prices come from the platform pricing manager,
+          never hardcoded.</p>
         <div className="mt-4 overflow-x-auto rounded-lg border border-border bg-card">
           <table className="w-full min-w-[860px] text-left text-[13px]">
             <thead>
@@ -164,6 +171,11 @@ export default async function PricingPage() {
               Your plan includes its own storage allowance: the Free plan includes 20 MB, Pro 100 MB, Premium
               1 GB and Max 10 GB. Optional add-on packages increase capacity, and each price is derived from
               provider costs plus a configurable target margin — not guessed.
+            </p>
+            <p className="mt-3 max-w-md text-[14px] leading-relaxed text-muted-foreground">
+              The Notebook editor is an optional feature add-on at $9/month. It includes rich-text notes, image and
+              table support, Word/PDF export, live dictation and AI drafting. Organization owners can add it once for
+              everyone inside the organization; add-on prices are managed by the platform admin.
             </p>
             <ul className="mt-5 space-y-2">
               {[

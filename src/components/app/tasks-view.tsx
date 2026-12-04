@@ -3,7 +3,7 @@
 import * as React from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { LayoutGrid, List, Plus, Search, X } from "lucide-react";
+import { CalendarRange, LayoutGrid, List, Plus, Search, X } from "lucide-react";
 import { toast } from "sonner";
 import type { Task, TaskStatus } from "@/lib/types";
 import type { ProjectBundle } from "@/server/services/projects";
@@ -41,7 +41,7 @@ export function TasksView({
 }) {
   const { project, phases, batches, tasks, members, capabilities } = bundle;
   const router = useRouter();
-  const [view, setView] = React.useState<"board" | "list">("board");
+  const [view, setView] = React.useState<"board" | "list" | "timeline">("board");
   const [search, setSearch] = React.useState("");
   const [statusFilter, setStatusFilter] = React.useState<string>("all");
   const [selectedId, setSelectedId] = React.useState<string | null>(initialTaskId ?? null);
@@ -171,6 +171,14 @@ export function TasksView({
           >
             <List className="size-3.5" /> List
           </button>
+          <button
+            type="button"
+            onClick={() => setView("timeline")}
+            className={cn("flex h-7 items-center gap-1 rounded-[3px] px-2 text-[11px] font-medium", view === "timeline" ? "bg-muted text-foreground" : "text-muted-foreground")}
+            aria-pressed={view === "timeline"}
+          >
+            <CalendarRange className="size-3.5" /> Timeline
+          </button>
         </div>
         <div className="ml-auto flex items-center gap-2">
           {clearScope && (
@@ -277,6 +285,8 @@ export function TasksView({
             );
           })}
         </div>
+      ) : view === "timeline" ? (
+        <TaskTimeline tasks={filtered} onSelect={setSelectedId} />
       ) : (
         <div className="rounded-lg border border-border bg-card">
           <Table>
@@ -394,6 +404,88 @@ export function TasksView({
           setEditTask(task);
         }}
       />
+    </div>
+  );
+}
+
+const DAY_MS = 86_400_000;
+
+function dayDiff(a: string, b: string): number {
+  const start = new Date(a.slice(0, 10)).getTime();
+  const end = new Date(b.slice(0, 10)).getTime();
+  return Math.round((end - start) / DAY_MS);
+}
+
+function TaskTimeline({ tasks, onSelect }: { tasks: Task[]; onSelect: (id: string) => void }) {
+  const dated = tasks
+    .filter((task) => task.startDate && task.dueDate)
+    .sort((a, b) => a.startDate.localeCompare(b.startDate));
+  if (dated.length === 0) {
+    return (
+      <div className="rounded-lg border border-dashed border-border px-4 py-10 text-center text-[12px] text-muted-foreground">
+        No dated tasks yet. Set a start and due date on a task to see it on the timeline.
+      </div>
+    );
+  }
+  const minDate = dated.reduce((min, task) => (task.startDate < min ? task.startDate : min), dated[0].startDate);
+  const maxDate = dated.reduce((max, task) => (task.dueDate > max ? task.dueDate : max), dated[0].dueDate);
+  const spanDays = Math.min(365, Math.max(1, dayDiff(minDate, maxDate) + 1));
+  const dayWidth = 16;
+  const todayOffset = dayDiff(minDate, new Date().toISOString());
+  const todayX = todayOffset >= 0 && todayOffset <= spanDays ? todayOffset * dayWidth : null;
+
+  return (
+    <div className="overflow-x-auto rounded-lg border border-border bg-card">
+      <div style={{ minWidth: 260 + spanDays * dayWidth }}>
+        <div className="grid grid-cols-[260px_1fr] border-b border-border bg-muted/30">
+          <div className="px-3 py-2 text-[11px] font-semibold text-muted-foreground">Task</div>
+          <div className="relative flex items-center gap-1 px-2 py-2">
+            {Array.from({ length: spanDays }).map((_, index) => {
+              const date = new Date(new Date(minDate).getTime() + index * DAY_MS);
+              const isMonthStart = date.getUTCDate() === 1 || index === 0;
+              return (
+                <span key={index} style={{ width: dayWidth }} className="shrink-0 text-[9px] text-muted-foreground">
+                  {isMonthStart ? date.toLocaleDateString(undefined, { month: "short", day: "numeric", timeZone: "UTC" }) : ""}
+                </span>
+              );
+            })}
+            {todayX !== null && <span className="absolute inset-y-0 w-px bg-primary/60" style={{ left: todayX }} />}
+          </div>
+        </div>
+        {dated.map((task) => {
+          const offset = Math.max(0, dayDiff(minDate, task.startDate));
+          const duration = Math.max(1, dayDiff(task.startDate, task.dueDate) + 1);
+          const left = Math.min(offset, spanDays - 1) * dayWidth;
+          const width = Math.min(duration, spanDays - offset) * dayWidth;
+          const meta = TASK_STATUS_META[task.status];
+          return (
+            <button
+              key={task.id}
+              type="button"
+              onClick={() => onSelect(task.id)}
+              className="grid w-full grid-cols-[260px_1fr] items-center border-b border-border/60 text-left hover:bg-muted/30"
+            >
+              <span className="min-w-0 px-3 py-2">
+                <span className="block truncate text-[12px] font-medium">{task.title}</span>
+                <span className="block text-[10px] text-muted-foreground">
+                  {formatDate(task.startDate, "MMM d")} → {formatDate(task.dueDate, "MMM d")} · {meta.label}
+                </span>
+              </span>
+              <span className="relative h-9">
+                <span
+                  className={cn("absolute top-2.5 h-4 rounded-full opacity-80", meta.dot)}
+                  style={{ left, width }}
+                  title={`${task.title}: ${meta.label}`}
+                />
+              </span>
+            </button>
+          );
+        })}
+      </div>
+      <p className="px-3 py-2 text-[10px] text-muted-foreground">
+        Timeline is calculated from task start and due dates. Click a bar to open the task and use the same status,
+        review and assignment actions as the board.
+      </p>
     </div>
   );
 }

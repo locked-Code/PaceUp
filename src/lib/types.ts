@@ -15,6 +15,22 @@ export type ThemeMode = "light" | "dark" | "midnight" | "black" | "graphite" | "
 export type ProfileVisibility = "public" | "members" | "private";
 export type PasscodeScope = "app" | "billing" | "billingActions" | "tasks" | "projects";
 
+/**
+ * Opt-in device location captured once on request. Used to derive the time
+ * zone and to aggregate members into regions on the map — never rendered as
+ * an individual pin for other people.
+ */
+export interface MemberLocation {
+  latitude: number;
+  longitude: number;
+  accuracy: number | null;
+  timeZone: string | null;
+  region: string | null;
+  city: string | null;
+  source: "device";
+  capturedAt: ISO;
+}
+
 export interface UserPreferences {
   theme: ThemeMode;
   accent: string;
@@ -48,6 +64,8 @@ export interface User extends BaseDoc {
   policyAcceptances?: Record<string, ISO>;
   country?: string | null;
   timezone: string;
+  /** Present only after the member opted into device location. */
+  location?: MemberLocation | null;
   profession?: string | null;
   skills: string[];
   experience?: string | null;
@@ -70,7 +88,9 @@ export interface User extends BaseDoc {
 
 /* ------------------------------ Projects -------------------------------- */
 
-export type OrganizationPlan = "personal" | "team" | "enterprise" | "organization";
+export type OrganizationPlan = "personal" | "team" | "enterprise" | "organization" | "institution";
+export type InstitutionJoinPolicy = "auto" | "approval";
+export type InstitutionMemberKind = "staff" | "lecturer" | "student";
 
 export interface Organization extends BaseDoc {
   name: string;
@@ -96,6 +116,10 @@ export interface Organization extends BaseDoc {
   subscriptionId?: ID | null;
   nextInvoiceAt?: ISO | null;
   featureOverrides?: Partial<PlanEntitlements>;
+  /** Institution console: academic term limits and how new joins are handled. */
+  studentLimit?: number;
+  lecturerLimit?: number;
+  joinPolicy?: InstitutionJoinPolicy;
 }
 
 export interface OrganizationMember extends BaseDoc {
@@ -107,6 +131,74 @@ export interface OrganizationMember extends BaseDoc {
   removalReasons?: string[];
   invitedBy?: ID | null;
   joinedAt: ISO;
+  /** Institution-only academic attributes; organizations leave these empty. */
+  kind?: InstitutionMemberKind;
+  cohortId?: ID | null;
+  groupId?: ID | null;
+  matricule?: string | null;
+  badges?: { label: string; note?: string | null; awardedBy: ID; awardedAt: ISO }[];
+  approvedBy?: ID | null;
+  approvedAt?: ISO | null;
+}
+
+export interface InstitutionCohort extends BaseDoc {
+  orgId: ID;
+  name: string;
+  term?: string | null;
+  description?: string | null;
+  order: number;
+  createdBy: ID;
+}
+
+export interface InstitutionGroup extends BaseDoc {
+  orgId: ID;
+  cohortId: ID;
+  name: string;
+  order: number;
+  createdBy: ID;
+}
+
+export interface InstitutionInvite extends BaseDoc {
+  orgId: ID;
+  email: string;
+  name?: string | null;
+  kind: "student" | "lecturer";
+  cohortId?: ID | null;
+  tokenHash: string;
+  tokenPreview: string;
+  status: "pending" | "accepted" | "revoked" | "expired";
+  invitedBy: ID;
+  expiresAt: ISO;
+  acceptedBy?: ID | null;
+  acceptedAt?: ISO | null;
+}
+
+export interface SupervisionLink extends BaseDoc {
+  orgId?: ID | null;
+  supervisorId: ID;
+  superviseeId: ID;
+  scope: "institution" | "standalone";
+  cohortId?: ID | null;
+  projectIds: ID[];
+  status: "active" | "ended";
+  note?: string | null;
+  createdBy: ID;
+}
+
+export interface SupervisionSession extends BaseDoc {
+  linkId: ID;
+  orgId?: ID | null;
+  supervisorId: ID;
+  superviseeId: ID;
+  title: string;
+  agenda: string;
+  notes?: string | null;
+  scheduledAt: ISO;
+  durationMinutes: number;
+  status: "scheduled" | "completed" | "acknowledged";
+  completedAt?: ISO | null;
+  acknowledgedAt?: ISO | null;
+  createdBy: ID;
 }
 
 export interface JoinCode extends BaseDoc {
@@ -158,6 +250,20 @@ export interface DiscussionPost extends BaseDoc {
   resolution?: string | null;
 }
 
+export type CanvasShape =
+  | "box"
+  | "circle"
+  | "diamond"
+  | "note"
+  | "actor"
+  | "usecase"
+  | "class"
+  | "component"
+  | "database"
+  | "text";
+
+export type CanvasEdgeKind = "association" | "inheritance" | "dependency" | "aggregation";
+
 export interface CanvasNode {
   id: string;
   x: number;
@@ -165,8 +271,13 @@ export interface CanvasNode {
   width: number;
   height: number;
   label: string;
-  shape: "box" | "circle" | "diamond" | "note";
+  shape: CanvasShape;
   color: string;
+  /** Extra lines for UML class nodes (attributes / methods). */
+  detail?: string;
+  align?: "left" | "center";
+  /** 0 = context, 1 = design, 2 = detail. */
+  layer?: number;
 }
 
 export interface CanvasEdge {
@@ -175,6 +286,9 @@ export interface CanvasEdge {
   to: string;
   label?: string;
   dashed?: boolean;
+  kind?: CanvasEdgeKind;
+  /** Draw a smooth curve instead of a straight line. */
+  curved?: boolean;
 }
 
 export interface ProjectCanvas extends BaseDoc {
@@ -183,6 +297,27 @@ export interface ProjectCanvas extends BaseDoc {
   edges: CanvasEdge[];
   version: number;
   updatedBy: ID;
+}
+
+export type NotebookScope = "project" | "phase" | "batch" | "task";
+
+export interface Notebook extends BaseDoc {
+  projectId: ID;
+  scopeType: NotebookScope;
+  scopeId: ID;
+  title: string;
+  contentHtml: string;
+  updatedBy: ID;
+  updatedByName: string;
+}
+
+export interface CanvasVersion extends BaseDoc {
+  projectId: ID;
+  version: number;
+  nodes: CanvasNode[];
+  edges: CanvasEdge[];
+  savedBy: ID;
+  savedByName: string;
 }
 
 export type ProjectStatus =
@@ -260,6 +395,7 @@ export interface ProjectMember extends BaseDoc {
   status: MembershipStatus;
   invitedBy?: ID | null;
   joinedAt: ISO;
+  lastReadAt?: ISO | null;
   reason?: string | null;
   removalReasons?: string[];
   suspendedAt?: ISO | null;
@@ -409,13 +545,46 @@ export interface MessageReaction {
   userIds: ID[];
 }
 
+export type ChatAttachmentKind = "image" | "video" | "audio" | "document";
+
+export interface ChatAttachment {
+  resourceId: ID;
+  kind: ChatAttachmentKind;
+  title: string;
+  fileName?: string | null;
+  mimeType?: string | null;
+  sizeBytes: number;
+  url: string;
+}
+
 export interface Message extends BaseDoc {
   projectId: ID;
   authorId: ID;
   body: string;
+  attachments?: ChatAttachment[];
   replyToId?: ID | null;
   reactions: MessageReaction[];
   editedAt?: ISO | null;
+  readBy: ID[];
+  deletedAt?: ISO | null;
+}
+
+/* --------------------------- Direct messages ---------------------------- */
+
+export interface DirectThread extends BaseDoc {
+  participantIds: ID[];
+  createdBy: ID;
+  lastMessageAt?: ISO | null;
+  lastPreview?: string | null;
+  lastAuthorId?: ID | null;
+  lastReadAtBy?: Record<ID, ISO>;
+}
+
+export interface DirectMessage extends BaseDoc {
+  threadId: ID;
+  authorId: ID;
+  body: string;
+  attachments?: ChatAttachment[];
   readBy: ID[];
   deletedAt?: ISO | null;
 }
@@ -439,7 +608,9 @@ export type NotificationType =
   | "poll"
   | "team"
   | "discussion"
-  | "deadline";
+  | "deadline"
+  | "institution"
+  | "supervision";
 
 export interface Notification extends BaseDoc {
   userId: ID;
@@ -490,6 +661,7 @@ export interface Resource extends BaseDoc {
   phaseId?: ID | null;
   batchId?: ID | null;
   taskId?: ID | null;
+  threadId?: ID | null;
   uploaderId: ID;
   kind: ResourceKind;
   title: string;
@@ -503,11 +675,117 @@ export interface Resource extends BaseDoc {
   provider: "local" | "r2" | "external";
   visibility: ResourceVisibility;
   uploadedAt: ISO;
+  folderId?: ID | null;
+}
+
+export interface ResourceFolder extends BaseDoc {
+  ownerId: ID;
+  name: string;
+}
+
+export type MentorshipStatus = "active" | "paused" | "completed";
+
+export interface Mentorship extends BaseDoc {
+  orgId: ID;
+  mentorId: ID;
+  menteeId: ID;
+  focus: string;
+  goals: string[];
+  status: MentorshipStatus;
+  createdBy: ID;
+}
+
+export type LedgerKind = "investment" | "expense" | "revenue";
+
+export interface LedgerEntry extends BaseDoc {
+  projectId: ID;
+  kind: LedgerKind;
+  amountCents: number;
+  note: string;
+  occurredAt: ISO;
+  createdBy: ID;
+  createdByName: string;
+}
+
+export interface ProjectRating extends BaseDoc {
+  projectId: ID;
+  userId: ID;
+  score: number;
+  comment: string | null;
+}
+
+export type ExamStatus = "draft" | "published" | "closed";
+export type ExamQuestionKind = "mcq" | "structured";
+
+export interface Exam extends BaseDoc {
+  orgId: ID;
+  cohortId: ID | null;
+  title: string;
+  instructions: string;
+  durationMinutes: number;
+  status: ExamStatus;
+  publishedAt: ISO | null;
+  createdBy: ID;
+}
+
+export interface ExamQuestion extends BaseDoc {
+  examId: ID;
+  orgId: ID;
+  kind: ExamQuestionKind;
+  prompt: string;
+  options: string[];
+  correctIndex: number | null;
+  points: number;
+  order: number;
+  approved: boolean;
+  aiGenerated: boolean;
+}
+
+export interface ExamAnswer {
+  questionId: ID;
+  choiceIndex: number | null;
+  text: string | null;
+}
+
+export interface ExamIntegritySignals {
+  tabSwitches: number;
+  blurEvents: number;
+  pasteEvents: number;
+  lastHeartbeatAt: ISO | null;
+}
+
+export interface ExamAttempt extends BaseDoc {
+  examId: ID;
+  orgId: ID;
+  studentId: ID;
+  startedAt: ISO;
+  deadlineAt: ISO;
+  submittedAt: ISO | null;
+  answers: ExamAnswer[];
+  autoScore: number;
+  autoMax: number;
+  totalPoints: number;
+  integrity: ExamIntegritySignals;
+  flagged: boolean;
+  lateSubmitted: boolean;
+  reviewStatus: "pending" | "reviewed";
+  finalScore: number | null;
+  reviewNote: string | null;
+  reviewedBy: ID | null;
+  reviewedAt: ISO | null;
+}
+
+export interface MentorshipCheckIn extends BaseDoc {
+  mentorshipId: ID;
+  orgId: ID;
+  authorId: ID;
+  note: string;
+  rating: number | null;
 }
 
 /* ------------------------------- Billing --------------------------------- */
 
-export type PlanSlug = "free" | "pro" | "premium" | "max" | "crown";
+export type PlanSlug = "free" | "pro" | "premium" | "max" | "crown" | "institution" | "supervision";
 export type BillingInterval = "monthly" | "annual";
 
 export interface PlanEntitlements {
@@ -529,6 +807,15 @@ export interface PlanEntitlements {
   qrJoin: boolean;
   adsFree: boolean;
   messaging: boolean;
+  institution: boolean;
+  supervision: boolean;
+  bulkInvites: boolean;
+  cohorts: boolean;
+  autoGroup: boolean;
+  badgeLocks: boolean;
+  financeDashboard: boolean;
+  /** Notebook editor add-on ($9/month, includes AI drafting and dictation). */
+  notebook: boolean;
 }
 
 export interface PlanLimits {
@@ -538,6 +825,9 @@ export interface PlanLimits {
   aiRequestsPerMonth: number;
   storageMb: number;
   teamsPerProject: number;
+  students?: number;
+  lecturers?: number;
+  supervisees?: number;
 }
 
 export interface OrganizationPricing {
@@ -555,6 +845,12 @@ export interface OrganizationPricing {
   minimumGrossMarginPct: number;
 }
 
+export interface InstitutionPricing {
+  studentBlockSize: number;
+  perStudentBlockCents: number;
+  minimumGrossMarginPct: number;
+}
+
 export interface Plan extends BaseDoc {
   slug: string;
   name: string;
@@ -569,9 +865,10 @@ export interface Plan extends BaseDoc {
   active: boolean;
   order: number;
   isPremium: boolean;
-  kind?: "trial" | "standard" | "organization";
+  kind?: "trial" | "standard" | "organization" | "institution" | "supervision";
   seedVersion?: number;
   organizationPricing?: OrganizationPricing | null;
+  institutionPricing?: InstitutionPricing | null;
 }
 
 export interface CostAssumptions {
@@ -624,6 +921,35 @@ export interface StoragePackage extends BaseDoc {
 
 export type SubscriptionStatus = "active" | "trialing" | "past_due" | "canceled" | "expired";
 
+/** A separately purchasable feature (for example the $9 Notebook add-on). */
+export interface AddonDefinition extends BaseDoc {
+  slug: string;
+  name: string;
+  description: string;
+  monthlyCents: number;
+  annualCents: number;
+  currency: string;
+  /** Which plan entitlement this add-on switches on. */
+  entitlement: keyof PlanEntitlements;
+  /** "organization" add-ons are bought once by the owner and cover every member. */
+  audience: "user" | "organization" | "both";
+  features: string[];
+  active: boolean;
+  order: number;
+}
+
+export interface AddonSubscription extends BaseDoc {
+  ownerType: "user" | "organization";
+  ownerId: ID;
+  addonSlug: string;
+  interval: BillingInterval;
+  status: SubscriptionStatus;
+  currentPeriodStart: ISO;
+  currentPeriodEnd: ISO;
+  purchasedBy: ID;
+  lastPaymentId?: ID | null;
+}
+
 export interface Subscription extends BaseDoc {
   userId: ID;
   planId: ID;
@@ -660,7 +986,7 @@ export interface Invoice extends BaseDoc {
   totalCents: number;
   currency: string;
   status: InvoiceStatus;
-  kind: "subscription" | "storage" | "capacity" | "ai";
+  kind: "subscription" | "storage" | "capacity" | "ai" | "addon";
   issuedAt: ISO;
   dueDate: ISO;
   paidAt?: ISO | null;
@@ -676,7 +1002,7 @@ export interface Payment extends BaseDoc {
   invoiceId: ID;
   provider: PaymentProviderName;
   providerRef?: string | null;
-  kind: "subscription" | "storage" | "capacity" | "ai" | "organization";
+  kind: "subscription" | "storage" | "capacity" | "ai" | "organization" | "addon";
   targetId: string;
   interval?: BillingInterval | null;
   amountCents: number;
@@ -908,6 +1234,7 @@ export interface AuditLog extends BaseDoc {
 export type AppLogCategory =
   | "click"
   | "navigation"
+  | "chat"
   | "upload"
   | "download"
   | "payment"
@@ -982,12 +1309,20 @@ export interface PlatformSettings extends BaseDoc {
 
 export type EmailKind = "verification" | "password_reset" | "invitation" | "otp" | "system" | "receipt";
 
+export type OutboxStatus = "queued" | "sending" | "sent" | "failed";
+
 export interface OutboxMessage extends BaseDoc {
   channel: "email" | "sms";
   to: string;
   subject?: string;
   body: string;
   kind: EmailKind;
+  status?: OutboxStatus;
+  attempts?: number;
+  lastAttemptAt?: ISO | null;
+  error?: string | null;
+  provider?: string | null;
+  sentAt?: ISO | null;
   meta?: Record<string, unknown>;
 }
 

@@ -17,10 +17,15 @@ const nextConfig: NextConfig = {
     ],
   },
   async headers() {
+    // Google's loader is only allowed when the optional metered provider is active.
+    const googleMaps =
+      process.env.NEXT_PUBLIC_MAP_PROVIDER?.trim().toLowerCase() === "google" &&
+      Boolean(process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY?.trim());
+    const mapsScript = googleMaps ? " https://maps.googleapis.com https://maps.gstatic.com" : "";
     const scriptSrc =
       process.env.NODE_ENV === "development"
-        ? "'self' 'unsafe-inline' 'unsafe-eval' https://apis.google.com"
-        : "'self' 'unsafe-inline' https://apis.google.com";
+        ? `'self' 'unsafe-inline' 'unsafe-eval' https://apis.google.com${mapsScript}`
+        : `'self' 'unsafe-inline' https://apis.google.com${mapsScript}`;
     // Firebase's signInWithPopup loads the gapi loader (apis.google.com) and a
     // hidden helper frame from the auth domain; Google's own consent screens run
     // in a top-level popup. Blocking any of these makes the SDK reject with the
@@ -35,12 +40,13 @@ const nextConfig: NextConfig = {
     const csp = [
       "default-src 'self'",
       `script-src ${scriptSrc}`,
+      "worker-src 'self' blob:",
       "style-src 'self' 'unsafe-inline'",
       "img-src 'self' data: blob: https:",
       "font-src 'self' data:",
       "media-src 'self' blob: https:",
       "connect-src 'self' https: wss: ws:",
-      `frame-src 'self'${firebaseFrames}`,
+      `frame-src 'self'${firebaseFrames}${googleMaps ? " https://www.google.com https://maps.googleapis.com" : ""}`,
       "frame-ancestors 'self'",
       "object-src 'none'",
       "base-uri 'self'",
@@ -57,7 +63,7 @@ const nextConfig: NextConfig = {
           { key: "X-Content-Type-Options", value: "nosniff" },
           { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
           { key: "X-Frame-Options", value: "SAMEORIGIN" },
-          { key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=(), payment=()" },
+          { key: "Permissions-Policy", value: "camera=(self), microphone=(self), geolocation=(self), payment=()" },
           { key: "Strict-Transport-Security", value: "max-age=63072000; includeSubDomains; preload" },
         ],
       },

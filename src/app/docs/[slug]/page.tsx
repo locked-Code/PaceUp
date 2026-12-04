@@ -52,9 +52,26 @@ export default async function DocPage({ params }: { params: Promise<{ slug: stri
         <p className="mt-2 text-[14px] leading-relaxed text-muted-foreground">{section.summary}</p>
       </div>
 
+      {section.blocks.some((block) => block.heading) && (
+        <nav aria-label="On this page" className="rounded-[6px] border border-border bg-muted/20 p-3">
+          <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">On this page</p>
+          <ul className="mt-2 space-y-1">
+            {section.blocks
+              .filter((block) => block.heading)
+              .map((block) => (
+                <li key={block.heading}>
+                  <a href={`#${anchorId(block.heading!)}`} className="text-[12px] text-primary hover:underline">
+                    {block.heading}
+                  </a>
+                </li>
+              ))}
+          </ul>
+        </nav>
+      )}
+
       <div className="space-y-7">
         {section.blocks.map((block, blockIndex) => (
-          <section key={blockIndex}>
+          <section key={blockIndex} id={block.heading ? anchorId(block.heading) : undefined} className="scroll-mt-24">
             {block.heading && <h2 className="text-[16px] font-semibold tracking-tight">{block.heading}</h2>}
             {block.paragraphs?.map((paragraph) => (
               <p key={paragraph} className="mt-2 text-[13px] leading-relaxed text-muted-foreground">
@@ -99,4 +116,11 @@ export default async function DocPage({ params }: { params: Promise<{ slug: stri
       </div>
     </article>
   );
+}
+
+function anchorId(text: string): string {
+  return text
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
 }

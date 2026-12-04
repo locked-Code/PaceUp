@@ -15,6 +15,7 @@ import { Switch } from "@/components/ui/controls";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import {
   applyRecommendedPackagePriceAction,
+  updateAddonAction,
   updatePlanAction,
   updateStoragePackageAction,
 } from "@/server/actions/admin";
@@ -25,6 +26,12 @@ function dollars(cents: number) {
 function cents(value: string) {
   const parsed = Number(value);
   return Number.isFinite(parsed) ? Math.round(parsed * 100) : 0;
+}
+
+interface AddonDraft {
+  monthly: string;
+  annual: string;
+  active: boolean;
 }
 
 interface PlanDraft {
@@ -62,6 +69,14 @@ export function AdminPricingView({ data }: { data: PricingAdminData }) {
           ai: String(plan.limits.aiRequestsPerMonth),
           storage: String(plan.limits.storageMb),
         },
+      ])
+    )
+  );
+  const [addonDrafts, setAddonDrafts] = React.useState<Record<string, AddonDraft>>(() =>
+    Object.fromEntries(
+      data.addons.map((addon) => [
+        addon.id,
+        { monthly: dollars(addon.monthlyCents), annual: dollars(addon.annualCents), active: addon.active },
       ])
     )
   );
@@ -114,6 +129,25 @@ export function AdminPricingView({ data }: { data: PricingAdminData }) {
         monthlyPriceCents: cents(draft.monthly),
         annualPriceCents: cents(draft.annual),
         targetMarginPct: Number(draft.margin),
+        active: draft.active,
+      });
+      setBusy(null);
+      if (!result.ok) toast.error(result.error);
+      else {
+        toast.success(result.message);
+        router.refresh();
+      }
+    };
+  }
+
+  function saveAddon(addonId: string) {
+    const draft = addonDrafts[addonId];
+    if (!draft) return;
+    return async () => {
+      setBusy(addonId);
+      const result = await updateAddonAction(addonId, {
+        monthlyCents: cents(draft.monthly),
+        annualCents: cents(draft.annual),
         active: draft.active,
       });
       setBusy(null);
@@ -353,6 +387,88 @@ export function AdminPricingView({ data }: { data: PricingAdminData }) {
                           {busy === row.package.id ? "…" : "Save"}
                         </Button>
                       </div>
+                    </TableCell>
+                  </TableRow>
+                );
+              })}
+            </TableBody>
+          </Table>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>Feature add-ons</CardTitle>
+          <CardDescription>
+            Add-ons are purchased through the same verified checkout as plans. The Notebook editor includes AI drafting
+            and dictation; organization owners can buy it once for everyone inside.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="overflow-x-auto">
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>Add-on</TableHead>
+                <TableHead>Entitlement</TableHead>
+                <TableHead>Monthly price</TableHead>
+                <TableHead>Annual price</TableHead>
+                <TableHead>Published</TableHead>
+                <TableHead className="text-right">Actions</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {data.addons.map((addon) => {
+                const draft = addonDrafts[addon.id];
+                if (!draft) return null;
+                return (
+                  <TableRow key={addon.id}>
+                    <TableCell>
+                      <p className="font-medium">{addon.name}</p>
+                      <p className="max-w-[260px] text-[12px] text-muted-foreground">{addon.description}</p>
+                    </TableCell>
+                    <TableCell className="text-[12px]">{addon.entitlement}</TableCell>
+                    <TableCell>
+                      <Input
+                        inputMode="decimal"
+                        value={draft.monthly}
+                        className="h-8 w-24 text-[12px]"
+                        onChange={(e) =>
+                          setAddonDrafts((prev) => ({
+                            ...prev,
+                            [addon.id]: { ...prev[addon.id], monthly: e.target.value },
+                          }))
+                        }
+                      />
+                    </TableCell>
+                    <TableCell>
+                      <Input
+                        inputMode="decimal"
+                        value={draft.annual}
+                        className="h-8 w-24 text-[12px]"
+                        onChange={(e) =>
+                          setAddonDrafts((prev) => ({
+                            ...prev,
+                            [addon.id]: { ...prev[addon.id], annual: e.target.value },
+                          }))
+                        }
+                      />
+                    </TableCell>
+                    <TableCell>
+                      <Switch
+                        checked={draft.active}
+                        onCheckedChange={(checked) =>
+                          setAddonDrafts((prev) => ({
+                            ...prev,
+                            [addon.id]: { ...prev[addon.id], active: checked },
+                          }))
+                        }
+                        aria-label={`Publish ${addon.name}`}
+                      />
+                    </TableCell>
+                    <TableCell className="text-right">
+                      <Button size="sm" onClick={saveAddon(addon.id)} disabled={busy === addon.id}>
+                        {busy === addon.id ? "…" : "Save"}
+                      </Button>
                     </TableCell>
                   </TableRow>
                 );

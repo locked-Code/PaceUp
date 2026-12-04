@@ -1,23 +1,23 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { Download, FolderKanban, HardDrive } from "lucide-react";
+import { HardDrive } from "lucide-react";
 import { requireUser } from "@/lib/auth/session";
 import { getStore } from "@/lib/db";
 import type { Project } from "@/lib/types";
 import {
   STORAGE_CATEGORIES,
+  getResourceFolders,
   getStorageEntries,
   getStorageSummary,
   storageCategory,
 } from "@/server/services/storage";
-import { formatBytes, formatDate } from "@/lib/utils";
-import { PageHeader, Stat, EmptyState } from "@/components/ui/empty-state";
+import { formatBytes } from "@/lib/utils";
+import { PageHeader, Stat } from "@/components/ui/empty-state";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Alert } from "@/components/ui/alert";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/controls";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { StorageLibrary, type StorageFileRow } from "@/components/app/storage-library";
 
 export const metadata: Metadata = { title: "Storage" };
 
@@ -36,14 +36,24 @@ const CATEGORY_LABEL: Record<string, string> = {
 
 export default async function StoragePage() {
   const user = await requireUser();
-  const [summary, entries, projects] = await Promise.all([
+  const [summary, entries, projects, folders] = await Promise.all([
     getStorageSummary(user),
     getStorageEntries(user.id),
     getStore().collection<Project>("projects").find({ where: { ownerId: user.id } }),
+    getResourceFolders(user.id),
   ]);
-  const projectById = new Map(projects.map((p) => [p.id, p]));
   const files = [...entries].sort((a, b) => b.uploadedAt.localeCompare(a.uploadedAt));
   const usedCategories = STORAGE_CATEGORIES.filter((category) => summary.byCategory[category] > 0);
+  const rows: StorageFileRow[] = files.map((file) => ({
+    id: file.id,
+    title: file.title,
+    fileName: file.fileName ?? null,
+    categoryLabel: CATEGORY_LABEL[storageCategory(file.mimeType, file.fileName)],
+    sizeBytes: file.sizeBytes,
+    uploadedAt: file.uploadedAt,
+    projectId: file.projectId ?? null,
+    folderId: file.folderId ?? null,
+  }));
 
   return (
     <div className="space-y-5">
@@ -105,71 +115,11 @@ export default async function StoragePage() {
         </CardContent>
       </Card>
 
-      {files.length === 0 ? (
-        <EmptyState
-          icon={<FolderKanban className="size-5" />}
-          title="No files yet"
-          description="Upload files from any project you own. This page aggregates them in one place."
-          action={
-            <Button asChild size="sm" variant="outline">
-              <Link href="/app/projects">Go to projects</Link>
-            </Button>
-          }
-        />
-      ) : (
-        <div className="overflow-hidden rounded-lg border border-border bg-card">
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>File</TableHead>
-                <TableHead className="hidden sm:table-cell">Project</TableHead>
-                <TableHead className="hidden md:table-cell">Category</TableHead>
-                <TableHead>Size</TableHead>
-                <TableHead className="hidden md:table-cell">Uploaded</TableHead>
-                <TableHead className="text-right">Open</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {files.map((file) => {
-                const project = file.projectId ? projectById.get(file.projectId) : undefined;
-                return (
-                  <TableRow key={file.id}>
-                    <TableCell>
-                      <span className="block max-w-[220px] truncate text-[13px] font-medium">{file.title}</span>
-                      <span className="block max-w-[220px] truncate text-[10px] text-muted-foreground">
-                        {file.fileName ?? file.url}
-                      </span>
-                    </TableCell>
-                    <TableCell className="hidden sm:table-cell">
-                      {project ? (
-                        <Link href={`/app/projects/${project.id}?tab=resources`} className="text-[12px] text-primary hover:underline">
-                          {project.title}
-                        </Link>
-                      ) : (
-                        <span className="text-[11px] text-muted-foreground">—</span>
-                      )}
-                    </TableCell>
-                    <TableCell className="hidden md:table-cell">
-                      <Badge variant="muted">{CATEGORY_LABEL[storageCategory(file.mimeType, file.fileName)]}</Badge>
-                    </TableCell>
-                    <TableCell className="text-[12px] tabular-nums">{formatBytes(file.sizeBytes)}</TableCell>
-                    <TableCell className="hidden text-[11px] text-muted-foreground md:table-cell">
-                      {formatDate(file.uploadedAt, "MMM d, yyyy")}
-                    </TableCell>
-                    <TableCell className="text-right">
-                      <Button size="sm" variant="ghost" asChild>
-                        <a href={`/api/resources/${file.id}/download`} target="_blank" rel="noreferrer noopener">
-                          <Download /> Download
-                        </a>
-                      </Button>
-                    </TableCell>
-                  </TableRow>
-                );
-              })}
-            </TableBody>
-          </Table>
-        </div>
-      )}
+      <StorageLibrary
+        files={rows}
+        folders={folders.map((folder) => ({ id: folder.id, name: folder.name }))}
+        projects={projects.map((project) => ({ id: project.id, title: project.title }))}
+      />
 
       <p className="text-[11px] text-muted-foreground">
         Deletion happens inside each project’s Files tab so project permissions apply. Only owners, leads and managers

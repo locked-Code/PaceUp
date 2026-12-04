@@ -3,6 +3,8 @@ import { getStore } from "@/lib/db";
 import { AppError } from "@/lib/errors";
 import { nowIso } from "@/lib/utils";
 import type {
+  AiUsage,
+  AuditLog,
   JoinCode,
   Organization,
   OrganizationMember,
@@ -91,26 +93,78 @@ export interface OrganizationDashboard {
   isManager: boolean;
   quote: OrgQuote | null;
   seatsUsed: number;
+  /** AI assists used by this organization's members since the 1st of the month. */
+  aiUsage: { requests: number; costCents: number };
+  /** Most recent owner/manager-visible audit rows, from explicit member ids only. */
+  audit: AuditLog[];
+}
+
+/** Smallest tenant unit: users are only resolvable from an explicit id list. */
+export async function usersByIds(ids: string[]): Promise<User[]> {
+  const store = getStore();
+  const unique = Array.from(new Set(ids.filter(Boolean)));
+  const rows: User[] = [];
+  for (let i = 0; i < unique.length; i += 30) {
+    const chunk = unique.slice(i, i + 30);
+    rows.push(...(await store.collection<User>("users").find({ where: { id: { op: "in", value: chunk } } })));
+  }
+  return rows;
 }
 
 export async function getOrganizationForUser(user: User): Promise<Organization | null> {
   if (!user.orgId) return null;
-  return getStore().collection<Organization>("organizations").get(user.orgId);
+  const org = await getStore().collection<Organization>("organizations").get(user.orgId);
+  // Institutions share the collection but are a different tenant type and must
+  // never render inside the organization console.
+  return org && org.plan === "organization" ? org : null;
 }
 
 export async function getOrganizationDashboard(user: User): Promise<OrganizationDashboard | null> {
   const org = await getOrganizationForUser(user);
   if (!org) return null;
   const db = getStore();
-  const [members, subscription, codes, users, pricing] = await Promise.all([
+  const [members, subscription, codes, pricing] = await Promise.all([
     db.collection<OrganizationMember>("org_members").find({ where: { orgId: org.id } }),
     org.subscriptionId ? db.collection<Subscription>("subscriptions").get(org.subscriptionId) : Promise.resolve(null),
     db.collection<JoinCode>("join_codes").find({ where: { targetId: org.id, scope: "organization", active: true } }),
-    db.collection<User>("users").find(),
     orgPricing(),
   ]);
+  const users = await usersByIds(members.map((member) => member.userId));
   const byId = new Map(users.map((row) => [row.id, row]));
   const active = members.filter((member) => member.status === "active");
+
+  const now = new Date();
+  const monthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)).toISOString();
+  const memberIds = members.filter((member) => member.status !== "removed").map((member) => member.userId);
+  const aiRows: AiUsage[] = [];
+  for (let i = 0; i < memberIds.length; i += 30) {
+    const chunk = memberIds.slice(i, i + 30);
+    aiRows.push(
+      ...(await db.collection<AiUsage>("ai_usage").find({
+        where: {
+          userId: { op: "in", value: chunk },
+          ok: true,
+          createdAt: { op: ">=", value: monthStart },
+        },
+      }))
+    );
+  }
+  const aiUsage = {
+    requests: aiRows.length,
+    costCents: aiRows.reduce((sum, row) => sum + (row.costCents ?? 0), 0),
+  };
+  const auditRows: AuditLog[] = [];
+  for (let i = 0; i < memberIds.length; i += 30) {
+    const chunk = memberIds.slice(i, i + 30);
+    auditRows.push(
+      ...(await db.collection<AuditLog>("audit_logs").find({
+        where: { actorId: { op: "in", value: chunk } },
+        orderBy: { field: "createdAt", direction: "desc" },
+        limit: 25,
+      }))
+    );
+  }
+  const audit = auditRows.sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 30);
   const isManager = org.ownerId === user.id || user.orgRole === "owner" || user.orgRole === "admin";
   return {
     org,
@@ -137,6 +191,8 @@ export async function getOrganizationDashboard(user: User): Promise<Organization
         )
       : null,
     seatsUsed: active.length,
+    aiUsage,
+    audit,
   };
 }
 
@@ -148,6 +204,9 @@ export async function createOrganization(
     const existing = await getStore().collection<Organization>("organizations").get(user.orgId);
     if (existing && existing.plan === "organization") {
       throw new AppError("You already belong to an organization.", { status: 409 });
+    }
+    if (existing && existing.plan === "institution") {
+      throw new AppError("You are a member of an institution. Leave it before creating an organization.", { status: 409 });
     }
   }
   const pricing = await orgPricing();
@@ -227,7 +286,7 @@ export async function updateOrganizationConfig(user: User, orgId: string, input:
 export async function updateOrganizationProfile(
   user: User,
   orgId: string,
-  input: { name?: string; verifiedDomain?: string | null; matricules?: string[]; labels?: Organization["labels"] }
+  input: { name?: string; verifiedDomain?: string | null; matricules?: string[]; labels?: Organization["labels"]; logoDataUrl?: string | null }
 ): Promise<Organization> {
   const org = await getStore().collection<Organization>("organizations").get(orgId);
   if (!org) throw new AppError("Organization not found.", { status: 404 });
@@ -239,6 +298,12 @@ export async function updateOrganizationProfile(
   if (input.verifiedDomain !== undefined) patch.verifiedDomain = input.verifiedDomain?.trim().toLowerCase() || null;
   if (input.matricules) patch.matricules = input.matricules.map((v) => v.trim()).filter(Boolean).slice(0, 500);
   if (input.labels) patch.labels = input.labels;
+  if (input.logoDataUrl !== undefined) {
+    if (input.logoDataUrl && !/^data:image\/(png|jpeg|webp);base64,/i.test(input.logoDataUrl)) {
+      throw new AppError("Upload a PNG, JPEG or WebP logo.", { status: 422 });
+    }
+    patch.logoDataUrl = input.logoDataUrl || null;
+  }
   const updated = (await getStore().collection<Organization>("organizations").update(orgId, patch))!;
   await logAudit({ actor: user, action: "organization.profile_updated", targetType: "organization", targetId: orgId });
   return updated;
@@ -304,11 +369,12 @@ export async function joinOrganization(
   user: User,
   code: string,
   matricule?: string
-): Promise<Organization> {
+): Promise<{ org: Organization; pending: boolean }> {
   const found = await findActiveOrgCode(code);
   if (!found) throw new AppError("That code is not valid, has expired, or has no seats left.", { status: 404 });
   const { org, record } = found;
-  if (org.ownerId === user.id || user.orgId === org.id) return org;
+  if (org.ownerId === user.id || user.orgId === org.id) return { org, pending: false };
+  const needsApproval = org.plan === "institution" && (org.joinPolicy ?? "approval") === "approval";
   if ((org.usedSeats ?? 0) >= (org.seatLimit ?? 0)) {
     throw new AppError("This organization has no seats left. Ask the owner to add seats.", { status: 409 });
   }
@@ -332,7 +398,8 @@ export async function joinOrganization(
     .find({ where: { orgId: org.id, userId: user.id }, limit: 1 });
   if (existing[0]) {
     await db.collection<OrganizationMember>("org_members").update(existing[0].id, {
-      status: "active",
+      status: needsApproval ? "invited" : "active",
+      kind: needsApproval ? "student" : existing[0].kind,
       joinedAt: now,
       updatedAt: now,
     });
@@ -343,20 +410,23 @@ export async function joinOrganization(
       userId: user.id,
       role: "member",
       title: null,
-      status: "active",
+      status: needsApproval ? "invited" : "active",
+      ...(needsApproval ? { kind: "student" as const } : {}),
       invitedBy: record.createdBy,
       joinedAt: now,
       createdAt: now,
       updatedAt: now,
     });
   }
-  const memberIds = Array.from(new Set([...(org.memberIds ?? []), user.id]));
-  await db.collection<Organization>("organizations").update(org.id, {
-    memberIds,
-    usedSeats: Math.min(org.seatLimit ?? memberIds.length, memberIds.length),
-    updatedAt: now,
-  });
-  await db.collection<User>("users").update(user.id, { orgId: org.id, orgRole: "member", updatedAt: now });
+  if (!needsApproval) {
+    const memberIds = Array.from(new Set([...(org.memberIds ?? []), user.id]));
+    await db.collection<Organization>("organizations").update(org.id, {
+      memberIds,
+      usedSeats: Math.min(org.seatLimit ?? memberIds.length, memberIds.length),
+      updatedAt: now,
+    });
+    await db.collection<User>("users").update(user.id, { orgId: org.id, orgRole: "member", updatedAt: now });
+  }
   await db.collection<JoinCode>("join_codes").update(record.id, {
     uses: record.uses + 1,
     usedAt: now,
@@ -364,17 +434,40 @@ export async function joinOrganization(
     active: record.maxUses > 0 && record.uses + 1 >= record.maxUses ? false : record.active,
     updatedAt: now,
   });
-  await notify({
-    userId: org.ownerId,
-    type: "team",
-    title: "A member joined your organization",
-    body: `${user.name} joined ${org.name} with a join code.`,
-    href: "/app/organization",
-    actorId: user.id,
-    dedupeKey: `org-join:${org.id}:${user.id}`,
+  if (needsApproval) {
+    const admins = await db
+      .collection<OrganizationMember>("org_members")
+      .find({ where: { orgId: org.id, role: "admin", status: "active" } });
+    const notifyIds = Array.from(new Set([org.ownerId, ...admins.map((row) => row.userId)]));
+    for (const adminId of notifyIds) {
+      await notify({
+        userId: adminId,
+        type: "institution",
+        title: "New join request",
+        body: `${user.name} asked to join ${org.name}. Approve or decline it in the institution console.`,
+        href: "/app/institution",
+        actorId: user.id,
+        dedupeKey: `org-request:${org.id}:${user.id}`,
+      });
+    }
+  } else {
+    await notify({
+      userId: org.ownerId,
+      type: "team",
+      title: "A member joined your organization",
+      body: `${user.name} joined ${org.name} with a join code.`,
+      href: "/app/organization",
+      actorId: user.id,
+      dedupeKey: `org-join:${org.id}:${user.id}`,
+    });
+  }
+  await logAudit({
+    actor: user,
+    action: needsApproval ? "institution.join_requested" : "organization.joined",
+    targetType: "organization",
+    targetId: org.id,
   });
-  await logAudit({ actor: user, action: "organization.joined", targetType: "organization", targetId: org.id });
-  return org;
+  return { org, pending: needsApproval };
 }
 
 export async function setOrganizationMemberRole(

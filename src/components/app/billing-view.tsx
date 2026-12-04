@@ -28,6 +28,7 @@ import {
   quoteCheckoutAction,
   requestRefundAction,
   resumeSubscriptionAction,
+  startAddonCheckoutAction,
   startStorageCheckoutAction,
   startSubscriptionCheckoutAction,
 } from "@/server/actions/billing";
@@ -51,7 +52,7 @@ function capacityLabel(mb: number) {
 }
 
 type CheckoutTarget = {
-  kind: "subscription" | "storage";
+  kind: "subscription" | "storage" | "addon";
   targetId: string;
   name: string;
 };
@@ -275,7 +276,7 @@ export function BillingView({ data, sandboxPayment }: { data: BillingData; sandb
               aria-pressed={interval === value}
             >
               {value}
-              {value === "annual" && <span className="ml-1 text-[9px] text-emerald-600 dark:text-emerald-400">save 20%</span>}
+              {value === "annual" && <span className="ml-1 text-[9px] text-emerald-600 dark:text-emerald-400">2 months free</span>}
             </button>
           ))}
         </div>
@@ -375,6 +376,57 @@ export function BillingView({ data, sandboxPayment }: { data: BillingData; sandb
           );
         })}
       </div>
+
+      {data.addons.length > 0 && (
+        <>
+          <div id="addons" className="flex scroll-mt-24 items-center justify-between">
+            <h2 className="text-[15px] font-semibold">Add-ons</h2>
+            <p className="text-[11px] text-muted-foreground">
+              Pay only for the extra tools you use. {data.org ? "Organization add-ons cover every member." : ""}
+            </p>
+          </div>
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            {data.addons.map((addon) => {
+              const price = interval === "annual" ? addon.annualCents : addon.monthlyCents;
+              const active = Boolean(addon.activeUntil);
+              return (
+                <Card key={addon.id} className={cn(active && "ring-1 ring-primary/30")}>
+                  <CardHeader className="flex-row items-center justify-between">
+                    <CardTitle className="text-[13px]">{addon.name}</CardTitle>
+                    {active ? <Badge variant="success">Active</Badge> : <Badge variant="muted">Add-on</Badge>}
+                  </CardHeader>
+                  <CardContent className="space-y-2">
+                    <p className="text-lg font-semibold">
+                      <Money cents={price} /> <span className="text-[11px] font-normal text-muted-foreground">/ {interval === "annual" ? "year" : "month"}</span>
+                    </p>
+                    <p className="text-[11px] text-muted-foreground">{addon.description}</p>
+                    <ul className="space-y-1 text-[11px] text-muted-foreground">
+                      {addon.features.slice(0, 4).map((feature) => (
+                        <li key={feature}>· {feature}</li>
+                      ))}
+                    </ul>
+                    {active && addon.activeUntil ? (
+                      <p className="text-[11px] text-muted-foreground">
+                        Active until {formatDate(addon.activeUntil)} ·{" "}
+                        {addon.ownerType === "organization" ? "paid by your organization" : "your subscription"}
+                      </p>
+                    ) : null}
+                    <Button
+                      size="sm"
+                      className="w-full"
+                      variant={active ? "outline" : "default"}
+                      onClick={() => setTarget({ kind: "addon", targetId: addon.id, name: `${addon.name} add-on` })}
+                      disabled={unconfigured}
+                    >
+                      {active ? `Extend ${addon.name}` : `Add ${addon.name}`}
+                    </Button>
+                  </CardContent>
+                </Card>
+              );
+            })}
+          </div>
+        </>
+      )}
 
       <Card>
         <CardHeader>
@@ -586,7 +638,9 @@ function CheckoutDialog({
     const result =
       target.kind === "subscription"
         ? await startSubscriptionCheckoutAction(target.targetId, interval, method, quote.couponCode)
-        : await startStorageCheckoutAction(target.targetId, interval, method, quote.couponCode);
+        : target.kind === "addon"
+          ? await startAddonCheckoutAction(target.targetId, interval, method, quote.couponCode)
+          : await startStorageCheckoutAction(target.targetId, interval, method, quote.couponCode);
     setPaying(false);
     if (!result.ok) {
       setError(result.error);

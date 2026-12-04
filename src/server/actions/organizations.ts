@@ -93,6 +93,12 @@ export async function updateOrganizationProfileAction(orgId: string, input: unkn
             project: z.string().trim().min(1).max(40),
           })
           .optional(),
+        logoDataUrl: z
+          .string()
+          .max(400_000, "Logo is too large — use a smaller image")
+          .refine((v) => !v || /^data:image\/(png|jpeg|webp);base64,/i.test(v), "Upload a PNG, JPEG or WebP image")
+          .nullable()
+          .optional(),
       }),
       input
     );
@@ -126,10 +132,16 @@ export async function joinOrganizationAction(code: string, matricule?: string): 
       z.object({ code: z.string().trim().toUpperCase().regex(/^[A-Z0-9]{8}$/), matricule: z.string().trim().max(40).optional() }),
       { code, matricule: matricule || undefined }
     );
-    const org = await joinOrganization(user, parsed.code, parsed.matricule);
+    const { org, pending } = await joinOrganization(user, parsed.code, parsed.matricule);
     revalidatePath("/app");
     revalidatePath("/app/organization");
-    return ok({ orgId: org.id }, `You joined ${org.name}.`);
+    revalidatePath("/app/institution");
+    return ok(
+      { orgId: org.id },
+      pending
+        ? `Request sent to ${org.name}. A lecturer will approve it before you get access.`
+        : `You joined ${org.name}.`
+    );
   });
 }
 

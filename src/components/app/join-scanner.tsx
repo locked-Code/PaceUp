@@ -6,6 +6,7 @@ import jsQR from "jsqr";
 import { Camera, CameraOff, ScanLine } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { isDeviceAllowed } from "@/lib/device-access";
 
 type DetectedBarcode = { rawValue: string };
 type BarcodeDetectorLike = { detect: (source: CanvasImageSource) => Promise<DetectedBarcode[]> };
@@ -48,6 +49,10 @@ export function JoinScanner({ label = "Scan QR to join", variant = "outline" }: 
 
     async function start() {
       setError(null);
+      if (!isDeviceAllowed("camera")) {
+        setError("Camera is turned off in PaceUp. Turn it on in the device menu (top bar), or paste the join link instead.");
+        return;
+      }
       if (!navigator.mediaDevices?.getUserMedia) {
         setError("This browser does not expose a camera. Paste the join link instead.");
         return;

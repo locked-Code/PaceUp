@@ -1,5 +1,6 @@
 import { getStore } from "@/lib/db";
 import type {
+  AddonDefinition,
   AiUsage,
   AuditLog,
   CostLedgerEntry,
@@ -255,14 +256,16 @@ export interface PricingAdminData {
   settings: PlatformSettings;
   plans: Plan[];
   packages: PackagePricingRow[];
+  addons: AddonDefinition[];
 }
 
 export async function getPricingAdminData(): Promise<PricingAdminData> {
   const db = getStore();
-  const [settings, plans, packages] = await Promise.all([
+  const [settings, plans, packages, addons] = await Promise.all([
     db.collection<PlatformSettings>("platform_settings").get("platform"),
     db.collection<Plan>("plan_definitions").find({ orderBy: { field: "order", direction: "asc" } }),
     db.collection<StoragePackage>("storage_packages").find({ orderBy: { field: "order", direction: "asc" } }),
+    db.collection<AddonDefinition>("addons").find({ orderBy: { field: "order", direction: "asc" } }),
   ]);
   if (!settings) throw new Error("Platform settings are missing. Re-run the bootstrap seed.");
   const priced = packages.map((pkg) => ({ ...pricePackage(pkg, settings.costAssumptions), package: pkg }));
@@ -270,6 +273,7 @@ export async function getPricingAdminData(): Promise<PricingAdminData> {
     settings,
     plans,
     packages: priced,
+    addons,
   };
 }
 
@@ -291,6 +295,19 @@ export interface MoneyMonthPoint {
   profitCents: number;
 }
 
+export interface MoneyAdvisory {
+  title: string;
+  detail: string;
+  tone: "info" | "warning" | "danger";
+}
+
+export interface MoneyForecastPoint {
+  month: string;
+  projectedNetCents: number;
+  projectedCostsCents: number;
+  projectedProfitCents: number;
+}
+
 export interface MoneyDashboard {
   currency: string;
   grossCents: number;
@@ -302,6 +319,18 @@ export interface MoneyDashboard {
   reserveCents: number;
   mrrCents: number;
   arrCents: number;
+  grossMarginPct: number | null;
+  feeSharePct: number | null;
+  activeSubscribers: number;
+  churnRatePct: number | null;
+  churnedLast30d: number;
+  avgMonthlyNetCents: number;
+  avgMonthlyCostsCents: number;
+  monthlyBurnCents: number;
+  runwayMonths: number | null;
+  costMix: { category: string; amountCents: number; sharePct: number }[];
+  forecast: MoneyForecastPoint[];
+  advisories: MoneyAdvisory[];
   byMethod: { method: string; payments: number; grossCents: number; feeCents: number; netCents: number }[];
   planMix: { planId: string; name: string; subscribers: number; mrrCents: number }[];
   months: MoneyMonthPoint[];
@@ -383,6 +412,90 @@ export async function getMoneyDashboard(): Promise<MoneyDashboard> {
     });
   }
 
+  const totalProfitCents = netRevenueCents - feesCents - costsCents;
+  const grossMarginPct = netRevenueCents > 0 ? Math.round((totalProfitCents / netRevenueCents) * 1000) / 10 : null;
+  const feeSharePct = grossCents > 0 ? Math.round((feesCents / grossCents) * 1000) / 10 : null;
+
+  const thirtyDaysAgo = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000).toISOString();
+  const churnedLast30d = subscriptions.filter(
+    (sub) => sub.status === "canceled" && (sub.canceledAt ?? sub.endedAt ?? sub.updatedAt) >= thirtyDaysAgo
+  ).length;
+  const churnBase = activeSubs.length + churnedLast30d;
+  const churnRatePct = churnBase > 0 ? Math.round((churnedLast30d / churnBase) * 1000) / 10 : null;
+
+  const costMixTotals = new Map<string, number>();
+  for (const row of ledger) {
+    if (!COST_CATEGORIES.has(row.category)) continue;
+    costMixTotals.set(row.category, (costMixTotals.get(row.category) ?? 0) + row.amountCents);
+  }
+  const costMix = Array.from(costMixTotals, ([category, amountCents]) => ({
+    category,
+    amountCents,
+    sharePct: costsCents > 0 ? Math.round((amountCents / costsCents) * 1000) / 10 : 0,
+  })).sort((a, b) => b.amountCents - a.amountCents);
+
+  const trailing = months.slice(-3);
+  const avgMonthlyNetCents = Math.round(trailing.reduce((sum, m) => sum + m.netCents, 0) / Math.max(trailing.length, 1));
+  const avgMonthlyCostsCents = Math.round(trailing.reduce((sum, m) => sum + m.costsCents, 0) / Math.max(trailing.length, 1));
+  const monthlyBurnCents = Math.max(0, avgMonthlyCostsCents - avgMonthlyNetCents);
+  const runwayMonths = monthlyBurnCents > 0 ? Math.round((reserveCents / monthlyBurnCents) * 10) / 10 : null;
+
+  const forecast: MoneyForecastPoint[] = [];
+  for (let offset = 1; offset <= 3; offset += 1) {
+    const cursor = new Date(now.getFullYear(), now.getMonth() + offset, 1);
+    const projectedNetCents = Math.max(0, avgMonthlyNetCents);
+    forecast.push({
+      month: cursor.toLocaleString("en", { month: "short", year: "numeric" }),
+      projectedNetCents,
+      projectedCostsCents: avgMonthlyCostsCents,
+      projectedProfitCents: projectedNetCents - avgMonthlyCostsCents,
+    });
+  }
+
+  const advisories: MoneyAdvisory[] = [];
+  if (totalProfitCents < 0) {
+    advisories.push({
+      title: "Spending exceeds revenue",
+      detail: `All-time profit is negative by ${Math.abs(netRevenueCents - feesCents - costsCents) / 100} ${earned[0]?.currency ?? "USD"}. Review the cost mix below and prioritise the largest line before adding new paid dependencies.`,
+      tone: "danger",
+    });
+  }
+  if (mrrCents === 0 && grossCents > 0) {
+    advisories.push({
+      title: "No recurring revenue yet",
+      detail: "Every collected payment so far is one-off. Converting a few active free or trialing accounts to monthly plans would create predictable MRR and make forecasting meaningful.",
+      tone: "warning",
+    });
+  }
+  if (feeSharePct != null && feeSharePct >= 5) {
+    advisories.push({
+      title: `Provider fees take ${feeSharePct}% of gross`,
+      detail: "Card payments carry a 6% fee versus 3% for mobile money. Prompting for mobile money where it is common can raise the amount that stays with PaceUp.",
+      tone: "warning",
+    });
+  }
+  if (churnRatePct != null && churnRatePct >= 5) {
+    advisories.push({
+      title: `Churn is ${churnRatePct}% over 30 days`,
+      detail: `${churnedLast30d} subscription(s) canceled recently. Check support threads and failed payments for the cause before discounting.`,
+      tone: "warning",
+    });
+  }
+  if (runwayMonths != null && runwayMonths < 3) {
+    advisories.push({
+      title: `Reserve covers ${runwayMonths} month(s) of burn`,
+      detail: "At the trailing three-month burn rate the reserve would be exhausted quickly. Treat this as a planning signal only; keep the reserve untouched and delay non-essential upgrades.",
+      tone: "danger",
+    });
+  }
+  if (advisories.length === 0) {
+    advisories.push({
+      title: "No pressure signals detected",
+      detail: "Revenue covers costs and no churn or fee anomalies are visible in the recorded data. Keep recording every cost in the ledger so this view stays accurate.",
+      tone: "info",
+    });
+  }
+
   return {
     currency: earned[0]?.currency ?? "USD",
     grossCents,
@@ -394,6 +507,18 @@ export async function getMoneyDashboard(): Promise<MoneyDashboard> {
     reserveCents,
     mrrCents,
     arrCents: mrrCents * 12,
+    grossMarginPct,
+    feeSharePct,
+    activeSubscribers: activeSubs.length,
+    churnRatePct,
+    churnedLast30d,
+    avgMonthlyNetCents,
+    avgMonthlyCostsCents,
+    monthlyBurnCents,
+    runwayMonths,
+    costMix,
+    forecast,
+    advisories,
     byMethod: Array.from(methodTotals, ([method, row]) => ({ method, ...row })).sort((a, b) => b.grossCents - a.grossCents),
     planMix: Array.from(planTotals, ([planId, row]) => ({ planId, name: planById.get(planId)?.name ?? planId, ...row })).sort(
       (a, b) => b.mrrCents - a.mrrCents

@@ -2,10 +2,26 @@
 
 import * as React from "react";
 import { useRouter } from "next/navigation";
-import { ArrowDownWideNarrow, ArrowUpNarrowWide, Copy, CornerUpLeft, Pencil, Send, Trash2, X } from "lucide-react";
+import Link from "next/link";
+import {
+  ArrowDownWideNarrow,
+  ArrowLeft,
+  ArrowUpNarrowWide,
+  Copy,
+  CornerUpLeft,
+  MessageSquarePlus,
+  Paperclip,
+  Pencil,
+  Send,
+  Trash2,
+  X,
+} from "lucide-react";
 import { toast } from "sonner";
 import type { MessageView } from "@/server/services/messaging";
 import { formatDateTime } from "@/lib/utils";
+import { AttachmentGrid, PendingAttachments, VoiceNoteButton, uploadChatFile } from "@/components/app/chat-attachments";
+import { DictationButton } from "@/components/app/dictation-button";
+import { startDirectThreadAction } from "@/server/actions/direct-messages";
 import { Button } from "@/components/ui/button";
 import { Textarea, Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
@@ -23,18 +39,29 @@ const REACTIONS = ["👍", "🎉", "❤️", "👀", "🔥", "🙌"];
 
 export function ChatView({
   projectId,
+  projectTitle,
   messages,
   currentUserId,
   canPost,
+  members = [],
+  fullscreen = false,
 }: {
   projectId: string;
+  projectTitle?: string;
   messages: MessageView[];
   currentUserId: string;
   canPost: boolean;
+  members?: { id: string; name: string; email: string; avatarUrl: string | null }[];
+  fullscreen?: boolean;
 }) {
   const router = useRouter();
   const [draft, setDraft] = React.useState("");
   const [busy, setBusy] = React.useState(false);
+  const [pending, setPending] = React.useState<{ resourceId: string; title: string }[]>([]);
+  const [uploading, setUploading] = React.useState(false);
+  const fileRef = React.useRef<HTMLInputElement>(null);
+  const dictationBaseRef = React.useRef("");
+  const uploadUrl = `/api/projects/${projectId}/files`;
   const [replyTo, setReplyTo] = React.useState<MessageView | null>(null);
   const [editing, setEditing] = React.useState<MessageView | null>(null);
   const [editDraft, setEditDraft] = React.useState("");
@@ -54,9 +81,9 @@ export function ChatView({
   }, [messages, filter, sort]);
 
   React.useEffect(() => {
-    void markMessagesReadAction(projectId);
+    void markMessagesReadAction(projectId).then(() => router.refresh());
     endRef.current?.scrollIntoView({ block: "end" });
-  }, [projectId]);
+  }, [projectId, messages.length, router]);
 
   React.useEffect(() => {
     endRef.current?.scrollIntoView({ block: "end" });
@@ -66,11 +93,14 @@ export function ChatView({
     const timer = window.setInterval(() => router.refresh(), 15000);
     return () => window.clearInterval(timer);
   }, [router]);
-
   async function send() {
-    if (!draft.trim()) return;
+    if (!draft.trim() && pending.length === 0) return;
     setBusy(true);
-    const result = await postMessageAction(projectId, { body: draft.trim(), replyToId: replyTo?.id });
+    const result = await postMessageAction(projectId, {
+      body: draft.trim(),
+      replyToId: replyTo?.id,
+      attachmentIds: pending.map((item) => item.resourceId),
+    });
     setBusy(false);
     if (!result.ok) {
       toast.error(result.error);
@@ -78,7 +108,28 @@ export function ChatView({
     }
     setDraft("");
     setReplyTo(null);
+    setPending([]);
     router.refresh();
+  }
+
+  async function attach(files: FileList | null) {
+    if (!files?.length) return;
+    setUploading(true);
+    for (const file of Array.from(files).slice(0, 6 - pending.length)) {
+      const uploaded = await uploadChatFile(uploadUrl, file);
+      if (uploaded) setPending((current) => [...current, uploaded].slice(0, 6));
+    }
+    setUploading(false);
+    if (fileRef.current) fileRef.current.value = "";
+  }
+
+  async function startDirect(memberId: string) {
+    const result = await startDirectThreadAction({ userId: memberId });
+    if (!result.ok) {
+      toast.error(result.error);
+      return;
+    }
+    router.push(`/app/messages/${result.data?.threadId}`);
   }
 
   async function react(messageId: string, emoji: string) {
@@ -107,14 +158,59 @@ export function ChatView({
   }
 
   return (
-    <div className="flex h-[calc(100dvh-270px)] min-h-[420px] flex-col rounded-lg border border-border bg-card">
+    <div
+      className={cn(
+        "flex overflow-hidden rounded-lg border border-border bg-card",
+        fullscreen ? "h-full rounded-none border-0" : "h-[calc(100dvh-270px)] min-h-[420px]"
+      )}
+    >
+      <aside className="hidden w-56 shrink-0 flex-col border-r border-border bg-muted/20 lg:flex" aria-label="Project members">
+        <div className="border-b border-border px-3 py-2.5">
+          <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">Members</p>
+          <p className="text-[10px] text-muted-foreground">{members.length} people · click to message privately</p>
+        </div>
+        <div className="flex-1 space-y-0.5 overflow-y-auto p-1.5">
+          {members.map((member) => (
+            <div key={member.id} className="group flex items-center gap-2 rounded-[4px] px-2 py-1.5 hover:bg-muted/60">
+              <PresenceAvatar userId={member.id} name={member.name} src={member.avatarUrl} size={24} />
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-[12px] font-medium">{member.name}</p>
+                <p className="truncate text-[10px] text-muted-foreground">{member.email}</p>
+              </div>
+              {member.id !== currentUserId && (
+                <button
+                  type="button"
+                  onClick={() => void startDirect(member.id)}
+                  className="rounded-[3px] p-1 text-muted-foreground opacity-0 transition-opacity hover:bg-card hover:text-foreground group-hover:opacity-100"
+                  aria-label={`Message ${member.name}`}
+                  title={`Message ${member.name}`}
+                >
+                  <MessageSquarePlus className="size-3.5" />
+                </button>
+              )}
+            </div>
+          ))}
+        </div>
+      </aside>
+
+      <div className="flex min-w-0 flex-1 flex-col">
       <div className="flex items-center justify-between border-b border-border px-4 py-2.5">
-        <div>
-          <p className="text-[13px] font-semibold">Project chat</p>
+        <div className="flex items-center gap-2">
+          {fullscreen && (
+            <Link
+              href={`/app/projects/${projectId}`}
+              className="inline-flex items-center gap-1 rounded-[3px] border border-border px-2 py-1 text-[11px] font-medium hover:bg-muted"
+            >
+              <ArrowLeft className="size-3.5" /> Back
+            </Link>
+          )}
+          <div>
+          <p className="text-[13px] font-semibold">{projectTitle ?? "Project chat"}</p>
           <p className="text-[11px] text-muted-foreground">
             {messages.length} message{messages.length === 1 ? "" : "s"} · updates every 15 seconds · edits and deletions
             are tracked
           </p>
+        </div>
         </div>
         <div className="flex items-center gap-2">
           <Input
@@ -165,7 +261,7 @@ export function ChatView({
         )}
         {visible.map((message, index) => {
           const mine = message.authorId === currentUserId;
-          const seen = message.readBy.filter((id) => id !== message.authorId).length;
+          const seen = message.seenCount;
           const day = new Date(message.createdAt).toDateString();
           const previousDay = index > 0 ? new Date(visible[index - 1].createdAt).toDateString() : null;
           const showDay = day !== previousDay;
@@ -214,6 +310,11 @@ export function ChatView({
                     </div>
                   ) : (
                     <p className="whitespace-pre-line break-words">{message.body}</p>
+                  )}
+                  {message.attachments && message.attachments.length > 0 && (
+                    <div className="mt-2">
+                      <AttachmentGrid attachments={message.attachments} mine={mine} />
+                    </div>
                   )}
                 </div>
                 <div className={cn("flex flex-wrap items-center gap-1", mine && "justify-end")}>
@@ -320,7 +421,40 @@ export function ChatView({
               </button>
             </div>
           )}
+          {pending.length > 0 && (
+            <div className="mb-2">
+              <PendingAttachments items={pending} onRemove={(id) => setPending((current) => current.filter((item) => item.resourceId !== id))} />
+            </div>
+          )}
           <div className="flex items-end gap-2">
+            <input
+              ref={fileRef}
+              type="file"
+              multiple
+              accept="image/*,video/*,audio/*,application/pdf,.doc,.docx"
+              className="sr-only"
+              onChange={(event) => void attach(event.target.files)}
+            />
+            <button
+              type="button"
+              onClick={() => fileRef.current?.click()}
+              disabled={uploading || pending.length >= 6}
+              className="grid size-9 shrink-0 place-items-center rounded-[4px] border border-border text-muted-foreground hover:bg-muted disabled:opacity-50"
+              aria-label="Attach files"
+              title="Attach files"
+            >
+              <Paperclip className="size-4" />
+            </button>
+            <VoiceNoteButton uploadUrl={uploadUrl} onUploaded={(item) => setPending((current) => [...current, item].slice(0, 6))} />
+            <DictationButton
+              onStart={() => {
+                dictationBaseRef.current = draft;
+              }}
+              onText={(text) => {
+                const base = dictationBaseRef.current;
+                setDraft(`${base}${base && text ? " " : ""}${text}`.slice(0, 5000));
+              }}
+            />
             <Textarea
               value={draft}
               onChange={(e) => setDraft(e.target.value)}
@@ -335,12 +469,13 @@ export function ChatView({
               className="min-h-[42px]"
               maxLength={5000}
             />
-            <Button size="icon" onClick={send} loading={busy} disabled={!draft.trim()} aria-label="Send message">
+            <Button size="icon" onClick={send} loading={busy} disabled={!draft.trim() && pending.length === 0} aria-label="Send message">
               <Send />
             </Button>
           </div>
           <p className="mt-1 text-[10px] text-muted-foreground">
-            Mentions and replies trigger notifications. Messages are visible to active project members only.
+            {uploading ? "Uploading…" : "Images, videos, voice notes and documents up to 6 per message."} Mentions and
+            replies trigger notifications. Messages are visible to active project members only.
           </p>
         </div>
       ) : (
@@ -348,6 +483,7 @@ export function ChatView({
           Your project role can read chat but not post messages.
         </p>
       )}
+      </div>
     </div>
   );
 }

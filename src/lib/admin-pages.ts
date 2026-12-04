@@ -5,7 +5,13 @@ export const ADMIN_PAGES = [
     key: "overview",
     label: "Overview",
     href: "/app/admin",
-    blurb: "Counts, sign-ups, storage and geography",
+    blurb: "Counts, sign-ups, storage and revenue",
+  },
+  {
+    key: "map",
+    label: "World map",
+    href: "/app/admin/map",
+    blurb: "Live member geography by country",
   },
   {
     key: "users",
@@ -24,6 +30,18 @@ export const ADMIN_PAGES = [
     label: "Money flow",
     href: "/app/admin/money",
     blurb: "Gross, fees, refunds, costs and profit",
+  },
+  {
+    key: "email",
+    label: "Email queue",
+    href: "/app/admin/email",
+    blurb: "Outbox status, failures and retries",
+  },
+  {
+    key: "health",
+    label: "System health",
+    href: "/app/admin/health",
+    blurb: "Integrations, volumes, limits and scale guidance",
   },
   {
     key: "support",

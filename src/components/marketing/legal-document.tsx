@@ -8,7 +8,7 @@ import { pageMetadata } from "@/lib/seo";
 export const LEGAL_DOCS = {
   privacy: {
     title: "Privacy notice",
-    updated: "27 November 2026",
+    updated: "3 December 2026",
     intro:
       "This notice explains what PaceUp collects, why, how it is protected, how long it is kept and the choices you have. It describes the platform as currently built.",
     sections: [
@@ -16,10 +16,12 @@ export const LEGAL_DOCS = {
         heading: "Information we collect",
         body: [
           "Account information: name, email address, password hash, country, time zone, profession, skills, experience, bio, avatar, website and social links you choose to add.",
+          "Device location: onboarding asks your browser for your position once, and you must allow it to finish setup, because it sets your country, region and time zone. We store only the position you shared, with the derived city, region and time zone. The member map shows region-level aggregates only — an average of consenting members' positions — and never your exact point to other members. We do not track your location while you browse.",
           "Verification data: email verification status and hashed one-time tokens. Plain verification tokens are never stored. A 4-digit app passcode is stored only as a bcrypt hash.",
           "Project data: projects, phases, batches, tasks, assignments, submissions, review decisions, messages, notifications, resources, portfolio items, poll responses and ratings you create.",
           "Billing data: plan and storage subscription status, invoices and payment references. Card or mobile-money details are processed by the payment provider and are not stored on PaceUp servers.",
           "Technical data: session identifiers, coarse request metadata (IP address for rate limiting and security), user agent, audit events and aggregated usage counters.",
+          "Anonymous geography: a privacy-friendly cookie stores a coarse country/time-zone context derived from your IP address (via Cloudflare's country header or a free IP lookup) so the app can show sensible local times. It is not linked to your account and can be cleared with your cookies.",
         ],
       },
       {
@@ -40,6 +42,7 @@ export const LEGAL_DOCS = {
           "Resend (email) delivers verification messages and notifications when configured. PaceUp does not use SMS one-time codes.",
           "Google Gemini processes prompts and the project context you explicitly submit to AI features. Keys remain server-side.",
           "Flutterwave processes checkout, refunds and verified webhook events. PaceUp never stores full card or mobile-money credentials.",
+          "BigDataCloud's free reverse-geocoding endpoint receives the coordinates you choose to share, once, to return a city and region name. No account identifier is sent with that lookup.",
           "We do not sell personal data. We do not share private contact details with other users unless you choose to make a field visible.",
         ],
       },
@@ -55,6 +58,7 @@ export const LEGAL_DOCS = {
         heading: "Your choices and rights",
         body: [
           "You can view and edit your profile, control field visibility, export your data and delete your account from settings.",
+          "Location: PaceUp requires your device position during onboarding to set your country, region and time zone. You can replace a stored position at any time from settings, or contact support to remove stored coordinates.",
           "You can request correction, restriction or deletion of specific data by contacting support. We respond within a reasonable period and explain any legal retention obligations.",
           "You can withdraw consent for optional communications; essential service messages still apply.",
         ],
@@ -62,7 +66,7 @@ export const LEGAL_DOCS = {
       {
         heading: "Cookies and local storage",
         body: [
-          "PaceUp uses a single essential session cookie (HttpOnly, SameSite=Lax) to keep you signed in, plus preference cookies for theme, accent, density and font size before your database preferences load. We do not use advertising trackers.",
+          "PaceUp uses a single essential session cookie (HttpOnly, SameSite=Lax) to keep you signed in, plus preference cookies for theme, accent, density and font size before your database preferences load, and a short-lived geography cookie (coarse country/time zone derived from your IP) used for local times and onboarding defaults. We do not use advertising trackers.",
         ],
       },
       {
@@ -212,7 +216,8 @@ billing: {
         heading: "Plans and catalogue prices",
         body: [
           "Free plan: 2 projects, 20 MB of storage and 20 AI assists per month, no project chat. A new device also gets a one-time 7-day trial that allows a 3rd project creation. When the trial ends the workspace moves to the Free plan — nothing is deleted.",
-          "Pro is $7/month, Premium $19/month, Max $49/month and Organization starts at $65/month for 5 seats and 500 projects. Annual plans are 20% cheaper than twelve monthly payments.",
+          "Pro is $13/month, Premium $27/month, Max $58/month, Organization starts at $185/month for 10 seats and 500 projects, Institution is $399/month for 500 students and 50 lecturers, and standalone Supervision is $39/month. Annual billing charges ten months for twelve.",
+          "Add-ons: extra Organization seats are $10/month each; extra Institution capacity is $99/month per additional 500 students.",
           "Catalogue prices are the amount PaceUp must receive for the service. Payment-provider fees are shown separately at checkout.",
         ],
       },

@@ -1,5 +1,7 @@
 import { getStore } from "@/lib/db";
 import type {
+  AddonDefinition,
+  AddonSubscription,
   AiUsage,
   Organization,
   Plan,
@@ -22,6 +24,7 @@ export interface EntitlementContext {
   trialDaysLeft: number;
   org: Organization | null;
   orgPlan: Plan | null;
+  activeAddonSlugs: string[];
 }
 
 const FREE_DEFAULT: PlanEntitlements = {
@@ -43,6 +46,14 @@ const FREE_DEFAULT: PlanEntitlements = {
   qrJoin: true,
   adsFree: false,
   messaging: false,
+  institution: false,
+  supervision: false,
+  bulkInvites: false,
+  cohorts: false,
+  autoGroup: false,
+  badgeLocks: false,
+  financeDashboard: false,
+  notebook: false,
 };
 
 const FREE_LIMITS: PlanLimits = {
@@ -52,6 +63,9 @@ const FREE_LIMITS: PlanLimits = {
   aiRequestsPerMonth: 20,
   storageMb: 20,
   teamsPerProject: 0,
+  students: 0,
+  lecturers: 0,
+  supervisees: 0,
 };
 
 function monthStartIso(): string {
@@ -97,6 +111,14 @@ const UNLOCKED_ENTITLEMENTS: PlanEntitlements = {
   qrJoin: true,
   adsFree: true,
   messaging: true,
+  institution: true,
+  supervision: true,
+  bulkInvites: true,
+  cohorts: true,
+  autoGroup: true,
+  badgeLocks: true,
+  financeDashboard: true,
+  notebook: true,
 };
 
 const UNLOCKED_LIMITS: PlanLimits = {
@@ -106,6 +128,9 @@ const UNLOCKED_LIMITS: PlanLimits = {
   aiRequestsPerMonth: 1_000_000,
   storageMb: 102_400,
   teamsPerProject: 1000,
+  students: 100_000,
+  lecturers: 10_000,
+  supervisees: 100_000,
 };
 
 export async function getPlanById(planId: string): Promise<Plan | null> {
@@ -192,10 +217,13 @@ export async function getEntitlements(user: User): Promise<EntitlementContext> {
         (orgSub.status === "past_due" &&
           (!orgSub.graceEndsAt || new Date(orgSub.graceEndsAt).getTime() > Date.now())));
     if (paid) {
-      const rows = await getStore()
-        .collection<Plan>("plan_definitions")
-        .find({ where: { slug: "crown" }, limit: 1 });
-      orgPlan = rows[0] ?? null;
+      orgPlan = orgSub.planId ? await getPlanById(orgSub.planId) : null;
+      if (!orgPlan) {
+        const rows = await getStore()
+          .collection<Plan>("plan_definitions")
+          .find({ where: { slug: "crown" }, limit: 1 });
+        orgPlan = rows[0] ?? null;
+      }
     }
   }
 
@@ -225,6 +253,39 @@ export async function getEntitlements(user: User): Promise<EntitlementContext> {
     : org?.featureOverrides
       ? { ...planEntitlements, ...org.featureOverrides }
       : planEntitlements;
+
+  // Purchased add-ons switch on their entitlement without touching the plan.
+  // Organization add-ons cover every member of that tenant.
+  const addonRows: AddonSubscription[] = await getStore()
+    .collection<AddonSubscription>("addon_subscriptions")
+    .find({
+      where: {
+        ownerType: "user",
+        ownerId: user.id,
+        status: "active",
+      },
+    });
+  if (org && org.status === "active") {
+    addonRows.push(
+      ...(await getStore()
+        .collection<AddonSubscription>("addon_subscriptions")
+        .find({ where: { ownerType: "organization", ownerId: org.id, status: "active" } }))
+    );
+  }
+  const currentTime = Date.now();
+  const liveAddonSlugs = Array.from(
+    new Set(
+      addonRows
+        .filter((row) => new Date(row.currentPeriodEnd).getTime() > currentTime)
+        .map((row) => row.addonSlug)
+    )
+  );
+  if (liveAddonSlugs.length > 0 && !unlocked) {
+    const definitions = await getStore()
+      .collection<AddonDefinition>("addons")
+      .find({ where: { slug: { op: "in", value: liveAddonSlugs.slice(0, 30) }, active: true } });
+    for (const definition of definitions) entitlements[definition.entitlement] = true;
+  }
 
   const aiUsage = await getStore()
     .collection<AiUsage>("ai_usage")
@@ -266,6 +327,7 @@ export async function getEntitlements(user: User): Promise<EntitlementContext> {
     trialDaysLeft,
     org: org ?? null,
     orgPlan,
+    activeAddonSlugs: liveAddonSlugs,
   };
 }
 
